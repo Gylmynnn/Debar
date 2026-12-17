@@ -7,6 +7,7 @@
 #include "netmgr.h"
 #include "sysinfo.h"
 #include "tray.h"
+#include "wallpaper.h"
 #include <cairo.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -69,6 +70,43 @@ render_scroll_target_t render_level_pill_hit(const bar_config_t *config,
 bool render_tray_hit(const bar_config_t *config, tray_t *tray,
                      double bar_width, double px, double py, int *index_out);
 
+/* The whole tray strip (icons plus the empty inset on the right). A right
+ * click there opens the tray action popup; center_x receives its center. */
+bool render_tray_area_hit(const bar_config_t *config, tray_t *tray,
+                          double bar_width, double px, double py,
+                          double *center_x);
+
+
+/* ---- Tray action popup ---------------------------------------------------- */
+
+#define TASKPOPUP_WIDTH 320
+#define TASKPOPUP_HEIGHT 408
+#define TASKPOPUP_ROWS 7 /* visible rows; the rest scrolls */
+
+typedef enum taskpopup_hit_kind {
+  TASKPOPUP_HIT_NONE = 0,
+  TASKPOPUP_HIT_ROW,  /* the row body (activate); slot_out = visible slot */
+  TASKPOPUP_HIT_KILL, /* the Kill button; slot_out = visible slot */
+} taskpopup_hit_kind_t;
+
+/* UI state shared between the event code and the renderer. selected and
+ * confirm are absolute indexes into the entries array, -1 when unset. */
+typedef struct taskpopup_ui {
+  taskpopup_hit_kind_t hover_kind;
+  int hover_row;
+  int selected;
+  int confirm; /* row armed for the second (confirming) click */
+  int scroll;
+  char status[96];
+  bool status_error;
+} taskpopup_ui_t;
+
+taskpopup_hit_kind_t render_taskspopup_hit(double px, double py, int *slot_out);
+
+void render_tasks_popup(bar_buffer_t *buffer, const bar_config_t *config,
+                        const tray_entry_t *entries, int count,
+                        const taskpopup_ui_t *ui);
+
 /* Status icons in the app strip (just before the volume pill) that open a
  * manager popup. */
 typedef enum render_status_icon {
@@ -98,6 +136,37 @@ render_sys_pill_t render_sys_pill_hit(const bar_config_t *config,
                                       const modules_data_t *data, tray_t *tray,
                                       double bar_width, double px, double py,
                                       double *center_x);
+
+/* The wallpaper pill (just left of the CPU pill) opens the wallpaper grid.
+ * center_x (optional) receives the pill's horizontal center. */
+bool render_wallpaper_pill_hit(const bar_config_t *config,
+                               const modules_data_t *data, tray_t *tray,
+                               double bar_width, double px, double py,
+                               double *center_x);
+
+/* ---- Wallpaper switcher popup --------------------------------------------- */
+
+#define WALLPOPUP_WIDTH 540
+#define WALLPOPUP_HEIGHT 444
+#define WALLPOPUP_COLS 3 /* grid columns */
+#define WALLPOPUP_ROWS 3 /* visible grid rows; the rest scrolls */
+
+/* UI state shared between the event code and the renderer. */
+typedef struct wallpopup_ui {
+  int hover;    /* visible slot 0..COLS*ROWS-1 under the pointer, or -1 */
+  int selected; /* absolute index, -1 when nothing is selected */
+  int scroll;   /* index of the first visible cell */
+  char status[96];
+  bool status_error;
+} wallpopup_ui_t;
+
+/* Which grid cell sits under (px, py)? Returns the visible slot (row-major,
+ * 0..COLS*ROWS-1) or -1. */
+int render_wallpopup_hit(double px, double py);
+
+void render_wallpopup(bar_buffer_t *buffer, const bar_config_t *config,
+                      const wallpaper_entry_t *entries, int count,
+                      const wallpopup_ui_t *ui);
 
 /* ---- Wi-Fi / Bluetooth manager popups ----------------------------------- */
 

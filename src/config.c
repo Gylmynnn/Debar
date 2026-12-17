@@ -39,6 +39,16 @@ void config_load_defaults(bar_config_t *config) {
       .background = "#141b1e",
       .foreground = "#dadada",
       .segment = "#232a2d",
+      .wallpapers_dir = "~/Pictures/wallpapers",
+      .calendar_scale = 1.0,
+      .wifi_scale = 1.0,
+      .bt_scale = 1.0,
+      .cpu_scale = 1.0,
+      .mem_scale = 1.0,
+      .volume_scale = 1.0,
+      .brightness_scale = 1.0,
+      .tasks_scale = 1.0,
+      .wallpapers_scale = 1.0,
   };
   config_finalize(config);
 }
@@ -151,6 +161,64 @@ static void apply_sides(lua_State *L, int idx, const char *option,
   }
 }
 
+/* wallpapers_dir = "~/Pictures/wallpapers"  (or an absolute path). */
+static void apply_wallpapers_dir(lua_State *L, int idx, bar_config_t *config) {
+  if (lua_type(L, idx) != LUA_TSTRING) {
+    fprintf(stderr,
+            "debar: config: 'wallpapers_dir' must be a string, ignored\n");
+    return;
+  }
+
+  const char *value = lua_tostring(L, idx);
+  if (value[0] == '\0') {
+    snprintf(config->wallpapers_dir, sizeof(config->wallpapers_dir),
+             "~/Pictures/wallpapers");
+    return;
+  }
+
+  /* Expand a leading "~" to the home directory right away, so the rest of
+   * the bar never has to care about tilde handling. */
+  if (value[0] == '~') {
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0') {
+      fprintf(stderr,
+              "debar: config: 'wallpapers_dir' uses '~' but $HOME is unset, "
+              "ignored\n");
+      return;
+    }
+    if (value[1] == '/' || value[1] == '\0') {
+      snprintf(config->wallpapers_dir, sizeof(config->wallpapers_dir), "%s%s",
+               home, value + 1);
+      return;
+    }
+    fprintf(stderr,
+            "debar: config: 'wallpapers_dir' '%s' is not supported (use an "
+            "absolute path or ~/...), ignored\n",
+            value);
+    return;
+  }
+
+  snprintf(config->wallpapers_dir, sizeof(config->wallpapers_dir), "%s", value);
+}
+
+/* <popup>_scale = 1.0  (0.5 .. 2.0, scales one popup completely). */
+static void apply_scale(lua_State *L, int idx, const char *name,
+                        double *out) {
+  if (lua_type(L, idx) != LUA_TNUMBER) {
+    fprintf(stderr,
+            "debar: config: '%s' must be a number, ignored\n", name);
+    return;
+  }
+  const double value = lua_tonumber(L, idx);
+  if (!(value >= 0.5) || value > 2.0) {
+    fprintf(stderr,
+            "debar: config: '%s' must be between 0.5 and 2.0, ignored\n",
+            name);
+    return;
+  }
+  *out = value;
+}
+
 static void apply_config_table(lua_State *L, int table, bar_config_t *config) {
   lua_pushnil(L);
   while (lua_next(L, table) != 0) {
@@ -164,6 +232,26 @@ static void apply_config_table(lua_State *L, int table, bar_config_t *config) {
         apply_sides(L, value, "padding", &config->padding);
       } else if (strcmp(key, "margin") == 0) {
         apply_sides(L, value, "margin", &config->margin);
+      } else if (strcmp(key, "wallpapers_dir") == 0) {
+        apply_wallpapers_dir(L, value, config);
+      } else if (strcmp(key, "calendar_scale") == 0) {
+        apply_scale(L, value, key, &config->calendar_scale);
+      } else if (strcmp(key, "wifi_scale") == 0) {
+        apply_scale(L, value, key, &config->wifi_scale);
+      } else if (strcmp(key, "bt_scale") == 0) {
+        apply_scale(L, value, key, &config->bt_scale);
+      } else if (strcmp(key, "cpu_scale") == 0) {
+        apply_scale(L, value, key, &config->cpu_scale);
+      } else if (strcmp(key, "mem_scale") == 0) {
+        apply_scale(L, value, key, &config->mem_scale);
+      } else if (strcmp(key, "volume_scale") == 0) {
+        apply_scale(L, value, key, &config->volume_scale);
+      } else if (strcmp(key, "brightness_scale") == 0) {
+        apply_scale(L, value, key, &config->brightness_scale);
+      } else if (strcmp(key, "tasks_scale") == 0) {
+        apply_scale(L, value, key, &config->tasks_scale);
+      } else if (strcmp(key, "wallpapers_scale") == 0) {
+        apply_scale(L, value, key, &config->wallpapers_scale);
       } else {
         fprintf(stderr, "debar: config: unknown option '%s', ignored\n", key);
       }

@@ -24,7 +24,8 @@ dynamic system tray, Wi-Fi/Bluetooth, volume/brightness, CPU, and RAM.
   automatically as applications start and stop. Icons are drawn directly on the
   bar (without a pill), spaced 28 px apart and right-aligned; the volume pill
   and everything to its left shifts with the number of icons. Left click =
-  `Activate`, middle click = `SecondaryActivate`.
+  `Activate`, middle click = `SecondaryActivate`, right click = tray action
+  popup (see below).
 - **Wi-Fi and Bluetooth manager**: Wi-Fi and Bluetooth icons (Nerd Font glyphs)
   sit just before the volume pill, tinted with their accent colors
   (`COL_WIFI`/`COL_BT` in `src/render.c`). Click an icon to open a
@@ -37,7 +38,70 @@ dynamic system tray, Wi-Fi/Bluetooth, volume/brightness, CPU, and RAM.
   both.
 - CPU and RAM pills read directly from `/proc`. Click a pill to open a detail
   popup with per-core load, temperature, and top programs (see below).
+- Wallpaper icon (green image glyph, just left of the Wi-Fi icon): opens a
+  grid of sharp wallpaper previews loaded from `~/Pictures/wallpapers`
+  (configurable). Click a thumbnail to set it with `awww` (or `swww`) at
+  60 fps; applying sends a desktop notification (see below).
 - Lua configuration for bar position, padding, and margins.
+
+## Tray action popup
+
+Right-click anywhere on the tray strip (an icon or the empty part to its right)
+to open a popup listing every application that currently has a tray icon. This
+is a quick way to find and stop a background application without opening a
+terminal or a separate task manager. Only real tray items are listed; ordinary
+processes never appear here.
+
+| Input | Action |
+| --- | --- |
+| Left click a row | Activate the application (same as a left click on its icon) and close the popup |
+| Kill button | Arm the row; click **Confirm** to send `SIGTERM` |
+| `Up` / `Down` | Move the selection (the list scrolls to follow) |
+| `Enter` | Activate the selected application |
+| `K` / `Delete` | Arm the selected row; press again to confirm the kill |
+| Mouse wheel | Scroll the list |
+| `Esc` / `Q` / right click | Close the popup |
+
+Killing is deliberately two-step so a stray click cannot stop an application.
+The PID is resolved again on a short-lived worker thread at kill time, so a
+recycled PID from the cached list is never signalled. For safety the popup
+refuses to kill PID 1, debar itself, tray hosts/panels that proxy other items
+(for example `xembedsniproxy`, `indicator-application-service`, `kded5`/`kded6`,
+`plasmashell`, `waybar`, `swaybar`, `sfwbar`, `yambar`, `tint2`, `xfce4-panel`,
+`mate-panel`, `lxpanel`, `trayer`), and the process that owns
+`org.kde.StatusNotifierWatcher` (some trays, such as Vicinae, host their own
+icon there). Items owned by those processes stay listed, but their Kill button
+does nothing.
+
+## Wallpaper switcher
+
+Click the wallpaper icon (a green image glyph just left of the Wi-Fi icon) to
+open a grid of the images in `~/Pictures/wallpapers` (change it with
+`wallpapers_dir` in `config.lua`). Preview thumbnails are decoded at a higher
+resolution and drawn in large cells, so they look sharp. They load in the
+background, a few at a time, so the bar never freezes even with a large folder.
+If a preview cannot be decoded it is drawn as a dim placeholder; the entry can
+still be applied. `wallpapers_scale` (0.5-2.0) scales the whole popup: its
+size, the grid, and the text all grow or shrink together.
+
+All popups scale this way: the calendar, Wi-Fi, Bluetooth, CPU, RAM, volume,
+brightness, tray action, and wallpaper popups each have their own
+`<popup>_scale` option in `config.lua` (see the configuration table below).
+
+| Input | Action |
+| --- | --- |
+| Left click a thumbnail | Set it as the wallpaper (`awww img ... --transition-type any --transition-fps 60`) |
+| `Up` / `Down` / `Left` / `Right` | Move the selection around the grid |
+| `Enter` | Set the selected wallpaper |
+| Mouse wheel | Scroll the grid |
+| `Esc` / `Q` / right click | Close the popup |
+
+Backed by [`awww`](https://codeberg.org/LGFae/awww) (the successor of `swww`),
+with `swww` as a fallback. The image is sent to the running daemon, so
+`awww-daemon` (or `swww-daemon`) must be running for the change to show.
+`wallpaper_scan` lists the usual image extensions (`png`, `jpg`, `webp`,
+`gif`, `bmp`, `svg`, and others). When a wallpaper is applied, a desktop
+notification is shown through `notify-send` (no marker is drawn on the grid).
 
 ## Dependencies
 
@@ -73,6 +137,9 @@ by the `libwayland-bin` package).
   `bluetoothctl` (BlueZ).
 - The system tray needs `org.kde.StatusNotifierWatcher` on the session bus
   (provided by Waybar, KDE, or another implementation).
+- For the wallpaper switcher, install `awww` (Arch: `pacman -S awww`; binary
+  release or build from source elsewhere) and run `awww-daemon` once. `swww`
+  (its predecessor) works as a fallback.
 
 ## Build
 
@@ -222,6 +289,20 @@ optional.
 | `position` | `"top"` or `"bottom"` | `"top"` |
 | `padding` | a number (all sides) or a table `{ top, bottom, left, right }` in px | `{ top = 9, bottom = 9, left = 24, right = 24 }` |
 | `margin` | same as `padding` | `{ top = 6, bottom = 6, left = 5, right = 5 }` |
+| `wallpapers_dir` | wallpaper folder path (`~/...` or absolute) | `"~/Pictures/wallpapers"` |
+| `calendar_scale` | scale of the calendar popup (0.5-2.0) | `1.0` |
+| `wifi_scale` | scale of the Wi-Fi popup (0.5-2.0) | `1.0` |
+| `bt_scale` | scale of the Bluetooth popup (0.5-2.0) | `1.0` |
+| `cpu_scale` | scale of the CPU popup (0.5-2.0) | `1.0` |
+| `mem_scale` | scale of the RAM popup (0.5-2.0) | `1.0` |
+| `volume_scale` | scale of the volume popup (0.5-2.0) | `1.0` |
+| `brightness_scale` | scale of the brightness popup (0.5-2.0) | `1.0` |
+| `tasks_scale` | scale of the tray action popup (0.5-2.0) | `1.0` |
+| `wallpapers_scale` | scale of the wallpaper popup (0.5-2.0) | `1.0` |
+
+Every popup has its own scale factor. It scales the entire popup: its window
+size, text, controls, grid, and click areas grow or shrink together. The
+value must be between `0.5` and `2.0`.
 
 - `padding` is the space between the bar edges and the pills inside it. The bar
   height follows `pill_height + padding.top + padding.bottom`; the default

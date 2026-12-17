@@ -8,6 +8,7 @@
 #include "calendar.h"
 #include "config.h"
 #include "render.h"
+#include "wallpaper.h"
 #include "wlr-layer-shell-client-protocol.h"
 
 struct xkb_context;
@@ -24,6 +25,8 @@ typedef enum popup_kind {
   POPUP_MEM,
   POPUP_VOLUME,
   POPUP_BRIGHTNESS,
+  POPUP_TASKS,
+  POPUP_WALLPAPER,
 } popup_kind_t;
 
 typedef struct wayland_state {
@@ -37,6 +40,7 @@ typedef struct wayland_state {
   bar_buffer_t *buffers;
   bar_buffer_t *active_buffer;
   tray_t *tray;
+  wallpaper_t *wallpaper;
   const bar_config_t *config;
   struct wl_seat *seat;
   struct wl_pointer *pointer;
@@ -61,6 +65,12 @@ typedef struct wayland_state {
 
   /* volume / brightness popups */
   levelpopup_ui_t levelui;
+
+  /* tray action popup (right click on the tray) */
+  taskpopup_ui_t taskui;
+
+  /* wallpaper switcher popup (click the wallpaper pill) */
+  wallpopup_ui_t wallui;
 
   /* Wi-Fi / Bluetooth manager popups */
   netpopup_ui_t netui;

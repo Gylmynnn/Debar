@@ -32,6 +32,22 @@ typedef struct bar_config {
   const char *background; /* bar background, supports alpha */
   const char *foreground; /* clock text */
   const char *segment;    /* pill background */
+
+  /* Folder scanned for the wallpaper switcher popup. May contain "~"
+   * (expanded to $HOME); empty means "~/Pictures/wallpapers". */
+  char wallpapers_dir[1024];
+
+  /* Per-popup scale factors (0.5 .. 2.0, 1.0 = default). The whole popup
+   * (size, text, grid, controls) is scaled together. */
+  double calendar_scale;
+  double wifi_scale;
+  double bt_scale;
+  double cpu_scale;
+  double mem_scale;
+  double volume_scale;
+  double brightness_scale;
+  double tasks_scale;
+  double wallpapers_scale;
 } bar_config_t;
 
 /* Built-in defaults (what the bar looked like before the Lua config). */

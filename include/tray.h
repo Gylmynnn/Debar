@@ -38,4 +38,24 @@ void tray_activate(tray_t *tray, int index, bool secondary);
 /* How many icons the tray currently holds (used for layout hit-testing). */
 int tray_count(tray_t *tray);
 
+/* One visible tray item, as listed by the tray action popup. */
+typedef struct tray_entry {
+  char title[96];        /* Title, or Id when Title is empty */
+  int pid;               /* process behind the item, 0 = unknown */
+  cairo_surface_t *icon; /* reference owned by the caller */
+} tray_entry_t;
+
+/* Copies the visible items in display order (the same order as
+ * tray_snapshot) and references their icons. Returns the number copied. */
+int tray_entries(tray_t *tray, tray_entry_t *out, int max);
+
+/* Releases the icon references taken by tray_entries(). */
+void tray_entries_free(tray_entry_t *out, int count);
+
+/* Sends SIGTERM to the process behind a visible item (index as in
+ * tray_snapshot). The D-Bus lookup and the signal run on a short-lived
+ * thread, so the bar never blocks. Returns false when the item is gone or
+ * no connection is available. */
+bool tray_entry_kill(tray_t *tray, int index);
+
 #endif

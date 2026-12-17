@@ -30,4 +30,23 @@ return {
     left   = 5,
     right  = 5,
   },
+
+  -- Folder scanned for the wallpaper switcher popup (click the green image
+  -- icon, just left of the Wi-Fi icon). Defaults to ~/Pictures/wallpapers.
+  wallpapers_dir = "~/Pictures/wallpapers",
+
+  -- Scales the whole wallpaper popup (width, height, previews and text),
+  -- from 0.5 to 2.0. 1.0 is the default size.
+  wallpapers_scale = 1.0,
+
+  -- Popup scale factors: each popup below is scaled as a whole (size, text,
+  -- controls, hit areas), between 0.5 and 2.0. 1.0 is the default size.
+  calendar_scale   = 1.0,
+  wifi_scale       = 1.0,
+  bt_scale         = 1.0,
+  cpu_scale        = 1.0,
+  mem_scale        = 1.0,
+  volume_scale     = 1.0,
+  brightness_scale = 1.0,
+  tasks_scale      = 1.0,
 }

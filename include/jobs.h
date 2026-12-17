@@ -11,7 +11,7 @@
  * process ends (or is killed after its timeout). No threads, no allocations
  * while idle. */
 
-#define JOBS_MAX 4
+#define JOBS_MAX 6
 
 /* ok = exited with status 0 and did not time out. output is stdout+stderr,
  * NUL-terminated, valid only during the call. */

@@ -23,6 +23,7 @@ static const char *COL_CYAN = "#6cbfbf";     /* occupied workspace ghost */
 static const char *COL_VOL = "#a6e3a1";      /* speaker */
 static const char *COL_BRI = "#89b4fa";      /* brightness */
 static const char *COL_BT = "#67b0e8";     /* wifi glyph (everblush blue) */
+static const char *COL_WALL = "#8ccf7e";   /* wallpaper glyph (everblush green) */
 // static const char *COL_WIFI = "#c47fd5";       /* bluetooth glyph (everblush magenta) */
 static const char *COL_BORDER = "#232a2d";   /* popup border (everblush gray) */
 static const char *COL_MUTED = "#4f5456";    /* speaker while muted */
@@ -31,6 +32,7 @@ static const char *COL_MUTED = "#4f5456";    /* speaker while muted */
 #define NF_WIFI "\xef\x87\xab"      /* U+F1EB  nf-fa-wifi */
 // #define NF_BLUETOOTH "\xef\x8a\x94" /* U+F294  nf-fa-bluetooth_b */
 #define NF_BLUETOOTH "\uf293"   /* atau "\xEF\x8A\x94" untuk UTF-8 */
+#define NF_IMAGE "\xef\x80\xbe" /* U+F03E  nf-fa-image */
 static int create_shared_memory(size_t size) {
   int fd = memfd_create("debar-shm", MFD_CLOEXEC);
   if (fd < 0) {
@@ -707,7 +709,9 @@ render_sys_pill_t render_sys_pill_hit(const bar_config_t *config,
   const double cpu_w = 48.0 + 15.0 + measure_label(font, data->cpu) + 15.0;
   pango_font_description_free(font);
 
-  const double ram_x = (app_first - 31.5) - ram_w;
+  /* The wallpaper icon sits one step left of the Wi-Fi icon (see
+   * render_bar); the RAM pill keeps the same gap to it. */
+  const double ram_x = (app_first - APP_STEP - 31.5) - ram_w;
   const double cpu_x = ram_x - config->gap - cpu_w;
 
   if (px >= ram_x && px <= ram_x + ram_w) {
@@ -723,6 +727,32 @@ render_sys_pill_t render_sys_pill_hit(const bar_config_t *config,
     return RENDER_SYS_CPU;
   }
   return RENDER_SYS_NONE;
+}
+
+/* The wallpaper icon (green, no pill) just left of the Wi-Fi icon. */
+bool render_wallpaper_pill_hit(const bar_config_t *config,
+                               const modules_data_t *data, tray_t *tray,
+                               double bar_width, double px, double py,
+                               double *center_x) {
+  if (config == NULL || data == NULL || bar_width <= 0.0) {
+    return false;
+  }
+  const double pill_y = config->padding.top;
+  if (py < pill_y || py > pill_y + config->pill_height) {
+    return false;
+  }
+
+  const double last = app_strip_last(config, data, tray_count(tray), bar_width);
+  const double app_first = last - (APP_COUNT - 1) * APP_STEP;
+  const double wall_cx = app_first - APP_STEP;
+
+  if (px >= wall_cx - APP_STEP / 2.0 && px < wall_cx + APP_STEP / 2.0) {
+    if (center_x != NULL) {
+      *center_x = wall_cx;
+    }
+    return true;
+  }
+  return false;
 }
 
 render_scroll_target_t render_scroll_hit(const bar_config_t *config,
@@ -841,6 +871,31 @@ bool render_tray_hit(const bar_config_t *config, tray_t *tray,
     index = count - 1;
   }
   *index_out = index;
+  return true;
+}
+
+bool render_tray_area_hit(const bar_config_t *config, tray_t *tray,
+                          double bar_width, double px, double py,
+                          double *center_x) {
+  if (config == NULL || bar_width <= 0.0) {
+    return false;
+  }
+
+  const double pill_y = config->padding.top;
+  if (py < pill_y || py > pill_y + config->pill_height) {
+    return false;
+  }
+
+  const int count = tray_count(tray);
+  const double left = tray_left(config, count, bar_width);
+  const double right = right_edge(config, bar_width);
+  if (px < left || px > right) {
+    return false;
+  }
+
+  if (center_x != NULL) {
+    *center_x = (left + right) / 2.0;
+  }
   return true;
 }
 
@@ -971,7 +1026,8 @@ void render_bar(bar_buffer_t *buffer, const bar_config_t *config,
   }
 
   /* Wi-Fi and Bluetooth (Nerd Font glyphs) open their manager popups; an
-   * icon is dimmed while its radio is known to be off. */
+   * icon is dimmed while its radio is known to be off. The wallpaper glyph
+   * (green) sits one step left of the Wi-Fi icon. */
   const double app_step = APP_STEP;
   const double app_last = vol_left - 31.6;
   const double app_first = app_last - (APP_COUNT - 1) * app_step;
@@ -979,12 +1035,14 @@ void render_bar(bar_buffer_t *buffer, const bar_config_t *config,
                  NF_WIFI, 18.0, COL_SALMON, data->net_wifi == 1 ? 0.35 : 1.0);
   draw_nerd_icon(cr, config, app_first + APP_BLUETOOTH_INDEX * app_step, mid_y,
                  NF_BLUETOOTH, 20.0, COL_BT, data->net_bt == 1 ? 0.35 : 1.0);
+  draw_nerd_icon(cr, config, app_first - app_step, mid_y, NF_IMAGE, 18.0,
+                 COL_WALL, 1.0);
 
   /* ram pill (salmon tile + dark text half) */
   const double tile_ram = 53.0;
   const double ram_text_w = measure_label(font_bold, data->mem);
   const double ram_w = tile_ram + 15.0 + ram_text_w + 15.0;
-  const double ram_x = (app_first - 31.5) - ram_w;
+  const double ram_x = (app_first - app_step - 31.5) - ram_w;
   {
     split_rect(cr, ram_x + tile_ram, pill_y, ram_w - tile_ram, pill_h, 0.0,
                radius);
@@ -1077,15 +1135,20 @@ void render_calendar(bar_buffer_t *buffer, const bar_config_t *config,
   }
 
   cairo_t *cr = cairo_create(buffer->surface);
-  const double width = buffer->width;
-  const double height = buffer->height;
-  const double mid_x = width / 2.0;
+  const double s =
+      config->calendar_scale > 0.0 ? config->calendar_scale : 1.0;
 
   cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
   cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
   cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
   cairo_paint(cr);
   cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  cairo_scale(cr, s, s);
+
+  /* logical size; the surface is bigger by the scale factor */
+  const double width = CAL_WIDTH;
+  const double height = CAL_HEIGHT;
+  const double mid_x = width / 2.0;
 
   const char *CAL_BG = config->background;
   const char *CAL_TEXT = config->foreground;
@@ -1312,16 +1375,20 @@ typedef struct net_popup_view {
 
 static void render_net_popup(bar_buffer_t *buffer, const bar_config_t *config,
                              const net_popup_view_t *view,
-                             const netpopup_ui_t *ui) {
+                             const netpopup_ui_t *ui, double scale) {
   cairo_t *cr = cairo_create(buffer->surface);
-  const double width = buffer->width;
-  const double height = buffer->height;
+  const double s = scale > 0.0 ? scale : 1.0;
 
   cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
   cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
   cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
   cairo_paint(cr);
   cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  cairo_scale(cr, s, s);
+
+  /* logical size; the surface is bigger by the scale factor */
+  const double width = NETPOPUP_WIDTH;
+  const double height = NETPOPUP_HEIGHT;
 
   draw_pill(cr, 0.0, 0.0, width, height, 16.0, config->background);
   draw_popup_border(cr, width, height, 16.0);
@@ -1499,7 +1566,7 @@ void render_wifi_popup(bar_buffer_t *buffer, const bar_config_t *config,
       .rows = rows,
       .row_count = wifi->count,
   };
-  render_net_popup(buffer, config, &view, ui);
+  render_net_popup(buffer, config, &view, ui, config->wifi_scale);
 }
 
 void render_bt_popup(bar_buffer_t *buffer, const bar_config_t *config,
@@ -1531,7 +1598,7 @@ void render_bt_popup(bar_buffer_t *buffer, const bar_config_t *config,
       .rows = rows,
       .row_count = bt->count,
   };
-  render_net_popup(buffer, config, &view, ui);
+  render_net_popup(buffer, config, &view, ui, config->bt_scale);
 }
 
 /* ---------------- CPU / RAM popups ----------------------------------------- */
@@ -1575,17 +1642,20 @@ static void sys_fonts_free(sys_fonts_t *f) {
 }
 
 static cairo_t *sys_popup_begin(bar_buffer_t *buffer,
-                                const bar_config_t *config) {
+                                const bar_config_t *config, double scale,
+                                double logical_w, double logical_h) {
   cairo_t *cr = cairo_create(buffer->surface);
   cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
   cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
   cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
   cairo_paint(cr);
   cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  if (scale > 0.0) {
+    cairo_scale(cr, scale, scale);
+  }
 
-  draw_pill(cr, 0.0, 0.0, buffer->width, buffer->height, 16.0,
-            config->background);
-  draw_popup_border(cr, buffer->width, buffer->height, 16.0);
+  draw_pill(cr, 0.0, 0.0, logical_w, logical_h, 16.0, config->background);
+  draw_popup_border(cr, logical_w, logical_h, 16.0);
   return cr;
 }
 
@@ -1724,8 +1794,9 @@ void render_mem_popup(bar_buffer_t *buffer, const bar_config_t *config,
     return;
   }
 
-  cairo_t *cr = sys_popup_begin(buffer, config);
-  const double width = buffer->width;
+  const double s = config->mem_scale > 0.0 ? config->mem_scale : 1.0;
+  const double width = SYSPOPUP_WIDTH;
+  cairo_t *cr = sys_popup_begin(buffer, config, s, width, SP_MEM_HEIGHT);
   const double bar_w = width - 2.0 * SP_PAD;
   sys_fonts_t f = sys_fonts_new(config);
   const char *fg = config->foreground;
@@ -1862,12 +1933,13 @@ void render_cpu_popup(bar_buffer_t *buffer, const bar_config_t *config,
     return;
   }
 
-  cairo_t *cr = sys_popup_begin(buffer, config);
-  const double width = buffer->width;
-  sys_fonts_t f = sys_fonts_new(config);
-  const char *fg = config->foreground;
   const int cores = cpu->cores > 0 ? cpu->cores : 1;
   const cpu_layout_t l = cpu_layout(cores);
+  const double s = config->cpu_scale > 0.0 ? config->cpu_scale : 1.0;
+  const double width = SYSPOPUP_WIDTH;
+  cairo_t *cr = sys_popup_begin(buffer, config, s, width, l.height);
+  sys_fonts_t f = sys_fonts_new(config);
+  const char *fg = config->foreground;
   char text[48];
 
   /* header: title + total load */
@@ -2040,9 +2112,11 @@ levelpopup_hit_kind_t render_levelpopup_hit(bool is_volume, double px,
 
 static void render_level_popup(bar_buffer_t *buffer, const bar_config_t *config,
                                bool is_volume, int percent, bool muted,
-                               const levelpopup_ui_t *ui) {
-  cairo_t *cr = sys_popup_begin(buffer, config);
-  const double width = buffer->width;
+                               const levelpopup_ui_t *ui, double scale) {
+  const double s = scale > 0.0 ? scale : 1.0;
+  const double width = LEVELPOPUP_WIDTH;
+  const double height = render_level_popup_height(is_volume);
+  cairo_t *cr = sys_popup_begin(buffer, config, s, width, height);
   sys_fonts_t f = sys_fonts_new(config);
   const char *fg = config->foreground;
   const char *accent = is_volume ? COL_VOL : COL_BRI;
@@ -2156,7 +2230,8 @@ void render_volume_popup(bar_buffer_t *buffer, const bar_config_t *config,
   if (buffer == NULL || config == NULL || ui == NULL) {
     return;
   }
-  render_level_popup(buffer, config, true, percent, muted, ui);
+  render_level_popup(buffer, config, true, percent, muted, ui,
+                     config->volume_scale);
 }
 
 void render_brightness_popup(bar_buffer_t *buffer, const bar_config_t *config,
@@ -2164,7 +2239,386 @@ void render_brightness_popup(bar_buffer_t *buffer, const bar_config_t *config,
   if (buffer == NULL || config == NULL || ui == NULL) {
     return;
   }
-  render_level_popup(buffer, config, false, percent, false, ui);
+  render_level_popup(buffer, config, false, percent, false, ui,
+                     config->brightness_scale);
+}
+
+/* ---------------- tray action popup --------------------------------------- */
+
+/* Layout, in popup pixels. Shared by drawing and render_taskspopup_hit(). */
+#define TP_PAD 22.0
+#define TP_HEADER_H 56.0
+#define TP_LIST_TOP 62.0
+#define TP_ROW_H 44.0
+#define TP_KILL_W 60.0
+#define TP_KILL_H 26.0
+#define TP_KILL_X (TASKPOPUP_WIDTH - TP_PAD - TP_KILL_W)
+#define TP_FOOTER_Y 378.0
+
+taskpopup_hit_kind_t render_taskspopup_hit(double px, double py,
+                                           int *slot_out) {
+  if (px < 0.0 || px >= TASKPOPUP_WIDTH || py < 0.0 ||
+      py >= TASKPOPUP_HEIGHT) {
+    return TASKPOPUP_HIT_NONE;
+  }
+
+  const double list_bottom = TP_LIST_TOP + TASKPOPUP_ROWS * TP_ROW_H;
+  if (px < 10.0 || px > TASKPOPUP_WIDTH - 10.0 || py < TP_LIST_TOP ||
+      py >= list_bottom) {
+    return TASKPOPUP_HIT_NONE;
+  }
+
+  const int slot = (int)((py - TP_LIST_TOP) / TP_ROW_H);
+  if (slot_out != NULL) {
+    *slot_out = slot;
+  }
+
+  const double cy = TP_LIST_TOP + slot * TP_ROW_H + TP_ROW_H / 2.0;
+  if (px >= TP_KILL_X - 4.0 && px <= TP_KILL_X + TP_KILL_W + 4.0 &&
+      py >= cy - TP_KILL_H / 2.0 - 4.0 &&
+      py <= cy + TP_KILL_H / 2.0 + 4.0) {
+    return TASKPOPUP_HIT_KILL;
+  }
+  return TASKPOPUP_HIT_ROW;
+}
+
+void render_tasks_popup(bar_buffer_t *buffer, const bar_config_t *config,
+                        const tray_entry_t *entries, int count,
+                        const taskpopup_ui_t *ui) {
+  if (buffer == NULL || config == NULL || ui == NULL) {
+    return;
+  }
+
+  cairo_t *cr = cairo_create(buffer->surface);
+  const double s = config->tasks_scale > 0.0 ? config->tasks_scale : 1.0;
+
+  cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+  cairo_paint(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  cairo_scale(cr, s, s);
+
+  /* logical size; the surface is bigger by the scale factor */
+  const double width = TASKPOPUP_WIDTH;
+  const double height = TASKPOPUP_HEIGHT;
+  const double mid_x = width / 2.0;
+
+  draw_pill(cr, 0.0, 0.0, width, height, 16.0, config->background);
+  draw_popup_border(cr, width, height, 16.0);
+
+  PangoFontDescription *font_title = make_font_px(config, PANGO_WEIGHT_BOLD, 15.0);
+  PangoFontDescription *font_row = make_font_px(config, PANGO_WEIGHT_BOLD, 13.0);
+  PangoFontDescription *font_small = make_font_px(config, PANGO_WEIGHT_NORMAL, 11.0);
+  PangoFontDescription *font_tiny = make_font_px(config, PANGO_WEIGHT_NORMAL, 10.0);
+  PangoFontDescription *font_button = make_font_px(config, PANGO_WEIGHT_BOLD, 10.0);
+
+  /* header: title + number of applications */
+  draw_text_cap(cr, font_title, 15.0, "Tray applications", TP_PAD, 30.0,
+                config->foreground, false);
+  char count_text[32];
+  snprintf(count_text, sizeof(count_text), "%d app%s", count,
+           count == 1 ? "" : "s");
+  draw_text_cap(cr, font_small, 11.0, count_text,
+                width - TP_PAD - measure_label(font_small, count_text), 31.0,
+                CAL_HINT, false);
+
+  set_source_hex(cr, config->segment);
+  cairo_rectangle(cr, 18.0, TP_HEADER_H, width - 36.0, 1.0);
+  cairo_fill(cr);
+
+  if (count == 0) {
+    draw_text_cap(cr, font_row, 13.0, "No tray applications", mid_x, 200.0,
+                  CAL_HINT, true);
+    draw_text_cap(cr, font_small, 11.0, "Right-click the tray to reopen",
+                  mid_x, 222.0, CAL_DIM, true);
+  } else {
+    for (int slot = 0; slot < TASKPOPUP_ROWS; slot++) {
+      const int index = ui->scroll + slot;
+      if (index >= count) {
+        break;
+      }
+      const tray_entry_t *entry = &entries[index];
+      const double ry = TP_LIST_TOP + slot * TP_ROW_H;
+      const double cy = ry + TP_ROW_H / 2.0;
+
+      const bool row_hover = ui->hover_kind == TASKPOPUP_HIT_ROW &&
+                             ui->hover_row == slot;
+      const bool kill_hover = ui->hover_kind == TASKPOPUP_HIT_KILL &&
+                              ui->hover_row == slot;
+      const bool selected = ui->selected == index;
+
+      if (row_hover || selected) {
+        rounded_rect(cr, 10.0, ry + 2.0, width - 20.0, TP_ROW_H - 4.0, 8.0);
+        set_source_hex(cr, config->segment);
+        cairo_fill(cr);
+      }
+
+      draw_tray_icon(cr, entry->icon, 38.0, cy, 20.0);
+
+      draw_text_fit(cr, font_row, 13.0,
+                    entry->title[0] != '\0' ? entry->title : "Unknown item",
+                    58.0, cy - 7.0, TP_KILL_X - 58.0 - 8.0,
+                    config->foreground);
+
+      char pid_text[32];
+      if (entry->pid > 0) {
+        snprintf(pid_text, sizeof(pid_text), "PID %d", entry->pid);
+      } else {
+        snprintf(pid_text, sizeof(pid_text), "PID unknown");
+      }
+      draw_text_cap(cr, font_tiny, 10.0, pid_text, 58.0, cy + 10.0, CAL_HINT,
+                    false);
+
+      const bool armed = ui->confirm == index;
+      rounded_rect(cr, TP_KILL_X, cy - TP_KILL_H / 2.0, TP_KILL_W, TP_KILL_H,
+                   8.0);
+      if (armed) {
+        set_source_hex(cr, COL_SALMON);
+      } else if (kill_hover) {
+        set_source_hex(cr, "#3b4346");
+      } else {
+        set_source_hex(cr, config->segment);
+      }
+      cairo_fill(cr);
+
+      const char *label = armed ? "Confirm" : "Kill";
+      draw_text_cap(cr, font_button, 10.0, label, TP_KILL_X + TP_KILL_W / 2.0,
+                    cy, armed ? config->background : COL_SALMON, true);
+    }
+
+    if (count > TASKPOPUP_ROWS) {
+      const double track = TASKPOPUP_ROWS * TP_ROW_H - 8.0;
+      const double thumb = track * TASKPOPUP_ROWS / (double)count;
+      const double span = count - TASKPOPUP_ROWS;
+      const double y = TP_LIST_TOP + 4.0 +
+                       (track - thumb) * (span > 0 ? ui->scroll / span : 0.0);
+      rounded_rect(cr, width - 6.0, y, 3.0, thumb, 1.5);
+      set_source_hex(cr, CAL_DIM);
+      cairo_fill(cr);
+    }
+  }
+
+  /* footer: separator + status / hint */
+  set_source_hex(cr, config->segment);
+  cairo_rectangle(cr, 18.0, TP_FOOTER_Y, width - 36.0, 1.0);
+  cairo_fill(cr);
+
+  const char *hint = ui->status[0] != '\0'
+                         ? ui->status
+                         : count == 0
+                               ? "Start a tray app and reopen this list"
+                               : "Click a row to activate \xc2\xb7 Kill stops it";
+  draw_text_fit(cr, font_small, 11.0, hint, TP_PAD, TP_FOOTER_Y + 18.0,
+                width - 2.0 * TP_PAD,
+                ui->status_error ? COL_SALMON : CAL_HINT);
+
+  pango_font_description_free(font_title);
+  pango_font_description_free(font_row);
+  pango_font_description_free(font_small);
+  pango_font_description_free(font_tiny);
+  pango_font_description_free(font_button);
+  cairo_destroy(cr);
+  cairo_surface_flush(buffer->surface);
+}
+
+/* ---------------- wallpaper switcher popup -------------------------------- */
+
+/* Layout, in popup pixels. Shared by drawing and render_wallpopup_hit(). */
+#define WP_PAD 20.0
+#define WP_HEADER_H 60.0
+#define WP_GRID_TOP (WP_HEADER_H + 8.0)
+#define WP_CELL_W 160.0
+#define WP_CELL_H 106.0
+#define WP_GAP 10.0
+#define WP_FOOTER_Y 416.0
+#define WP_PREV_W 144.0 /* preview box inside a cell */
+#define WP_PREV_H 81.0
+
+int render_wallpopup_hit(double px, double py) {
+  if (px < 0.0 || px >= WALLPOPUP_WIDTH) {
+    return -1;
+  }
+  const double grid_bottom = WP_GRID_TOP + WALLPOPUP_ROWS * WP_CELL_H +
+                             (WALLPOPUP_ROWS - 1) * WP_GAP;
+  if (py < WP_GRID_TOP || py >= grid_bottom) {
+    return -1;
+  }
+
+  for (int row = 0; row < WALLPOPUP_ROWS; row++) {
+    for (int col = 0; col < WALLPOPUP_COLS; col++) {
+      const double x = WP_PAD + col * (WP_CELL_W + WP_GAP);
+      const double y = WP_GRID_TOP + row * (WP_CELL_H + WP_GAP);
+      if (px >= x && px <= x + WP_CELL_W && py >= y && py <= y + WP_CELL_H) {
+        return row * WALLPOPUP_COLS + col;
+      }
+    }
+  }
+  return -1;
+}
+
+/* Draws an image scaled to fit inside (x, y, w, h), centered, on a segment
+ * backing box. */
+static void draw_wall_preview(cairo_t *cr, cairo_surface_t *image, double x,
+                              double y, double w, double h,
+                              const char *placeholder_color) {
+  const double radius = 6.0;
+  rounded_rect(cr, x, y, w, h, radius);
+  set_source_hex(cr, placeholder_color);
+  cairo_fill(cr);
+
+  if (image == NULL) {
+    return;
+  }
+  const int iw = cairo_image_surface_get_width(image);
+  const int ih = cairo_image_surface_get_height(image);
+  if (iw <= 0 || ih <= 0) {
+    return;
+  }
+
+  const double s = fmin(w / (double)iw, h / (double)ih);
+  const double dw = (double)iw * s;
+  const double dh = (double)ih * s;
+
+  cairo_save(cr);
+  cairo_rectangle(cr, x, y, w, h); /* clip to the box */
+  cairo_clip(cr);
+  cairo_translate(cr, x + (w - dw) / 2.0, y + (h - dh) / 2.0);
+  cairo_scale(cr, s, s);
+  cairo_set_source_surface(cr, image, 0.0, 0.0);
+  cairo_paint(cr);
+  cairo_restore(cr);
+}
+
+void render_wallpopup(bar_buffer_t *buffer, const bar_config_t *config,
+                      const wallpaper_entry_t *entries, int count,
+                      const wallpopup_ui_t *ui) {
+  if (buffer == NULL || config == NULL || ui == NULL) {
+    return;
+  }
+
+  cairo_t *cr = cairo_create(buffer->surface);
+
+  /* The whole popup is scaled by one factor: the buffer is scale * logical
+   * pixels, and every coordinate below is in logical pixels. */
+  const double s = config->wallpapers_scale > 0.0 ? config->wallpapers_scale
+                                                    : 1.0;
+
+  cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+  cairo_paint(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  cairo_scale(cr, s, s);
+
+  /* logical size of the popup; the surface is bigger by the scale factor */
+  const double width = WALLPOPUP_WIDTH;
+  const double height = WALLPOPUP_HEIGHT;
+  const double mid_x = width / 2.0;
+
+  draw_pill(cr, 0.0, 0.0, width, height, 16.0, config->background);
+  draw_popup_border(cr, width, height, 16.0);
+
+  PangoFontDescription *font_title = make_font_px(config, PANGO_WEIGHT_BOLD, 15.0);
+  PangoFontDescription *font_small = make_font_px(config, PANGO_WEIGHT_NORMAL, 11.0);
+  PangoFontDescription *font_tiny = make_font_px(config, PANGO_WEIGHT_NORMAL, 10.0);
+
+  /* header: title + number of images */
+  draw_text_cap(cr, font_title, 15.0, "Wallpapers", WP_PAD, 30.0,
+                config->foreground, false);
+  char count_text[32];
+  snprintf(count_text, sizeof(count_text), "%d image%s", count,
+           count == 1 ? "" : "s");
+  draw_text_cap(cr, font_small, 11.0, count_text,
+                width - WP_PAD - measure_label(font_small, count_text), 31.0,
+                CAL_HINT, false);
+
+  set_source_hex(cr, config->segment);
+  cairo_rectangle(cr, 18.0, WP_HEADER_H, width - 36.0, 1.0);
+  cairo_fill(cr);
+
+  if (count == 0) {
+    draw_text_cap(cr, font_tiny, 10.0, "No images in the wallpaper folder",
+                  mid_x, 200.0, CAL_HINT, true);
+    draw_text_cap(cr, font_small, 11.0, "Configure wallpapers_dir in config.lua",
+                  mid_x, 224.0, CAL_DIM, true);
+  } else {
+    for (int slot = 0; slot < WALLPOPUP_ROWS * WALLPOPUP_COLS; slot++) {
+      const int row = slot / WALLPOPUP_COLS;
+      const int col = slot % WALLPOPUP_COLS;
+      const double cx = WP_PAD + col * (WP_CELL_W + WP_GAP);
+      const double cy = WP_GRID_TOP + row * (WP_CELL_H + WP_GAP);
+
+      const int index = ui->scroll + slot;
+      const bool in_range = index < count;
+      const bool hover = ui->hover == slot;
+      const bool selected = ui->selected == index;
+
+      if (hover || selected) {
+        rounded_rect(cr, cx, cy, WP_CELL_W, WP_CELL_H, 8.0);
+        set_source_hex(cr, config->segment);
+        cairo_fill(cr);
+      }
+
+      const double pv_x = cx + (WP_CELL_W - WP_PREV_W) / 2.0;
+      const double pv_y = cy + 6.0;
+      const char *box_color = in_range ? config->segment : "#1d2427";
+      if (!in_range) {
+        /* an empty grid slot: a dim placeholder keeps the grid stable */
+        draw_wall_preview(cr, NULL, pv_x, pv_y, WP_PREV_W, WP_PREV_H,
+                          box_color);
+      } else if (entries[index].preview != NULL) {
+        draw_wall_preview(cr, entries[index].preview, pv_x, pv_y, WP_PREV_W,
+                          WP_PREV_H, box_color);
+      } else {
+        /* preview still loading (or not decodable): show a glyph tile */
+        draw_wall_preview(cr, NULL, pv_x, pv_y, WP_PREV_W, WP_PREV_H,
+                          box_color);
+        draw_nerd_icon(cr, config, pv_x + WP_PREV_W / 2.0,
+                       pv_y + WP_PREV_H / 2.0, NF_IMAGE, 16.0, CAL_DIM, 1.0);
+      }
+
+      /* file name below the preview */
+      if (in_range) {
+        draw_text_fit(cr, font_tiny, 10.0, entries[index].name,
+                      cx + 6.0, cy + WP_CELL_H - 12.0, WP_CELL_W - 12.0,
+                      CAL_HINT);
+      }
+    }
+
+    /* scroll bar when the grid overflows */
+    const int total_rows =
+        (count + WALLPOPUP_COLS - 1) / WALLPOPUP_COLS;
+    if (total_rows > WALLPOPUP_ROWS) {
+      const double track = WALLPOPUP_ROWS * WP_CELL_H +
+                           (WALLPOPUP_ROWS - 1) * WP_GAP - 8.0;
+      const double thumb = track * WALLPOPUP_ROWS / (double)total_rows;
+      const double span = total_rows - WALLPOPUP_ROWS;
+      const int scroll_row = ui->scroll / WALLPOPUP_COLS;
+      const double y = WP_GRID_TOP + 4.0 +
+                       (track - thumb) * (span > 0 ? scroll_row / span : 0.0);
+      rounded_rect(cr, width - 6.0, y, 3.0, thumb, 1.5);
+      set_source_hex(cr, CAL_DIM);
+      cairo_fill(cr);
+    }
+  }
+
+  /* footer: separator + status / hint */
+  set_source_hex(cr, config->segment);
+  cairo_rectangle(cr, 18.0, WP_FOOTER_Y, width - 36.0, 1.0);
+  cairo_fill(cr);
+
+  const char *hint = ui->status[0] != '\0'
+                         ? ui->status
+                         : "Click a wallpaper to set it with awww";
+  draw_text_fit(cr, font_small, 11.0, hint, WP_PAD, WP_FOOTER_Y + 18.0,
+                width - 2.0 * WP_PAD, ui->status_error ? COL_SALMON : CAL_HINT);
+
+  pango_font_description_free(font_title);
+  pango_font_description_free(font_small);
+  pango_font_description_free(font_tiny);
+  cairo_destroy(cr);
+  cairo_surface_flush(buffer->surface);
 }
 
 void render_buffer_destroy(bar_buffer_t *buffer) {

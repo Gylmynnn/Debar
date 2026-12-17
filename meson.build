@@ -81,6 +81,7 @@ executable(
     'src/render.c',
     'src/sysinfo.c',
     'src/tray.c',
+    'src/wallpaper.c',
     'src/wayland.c',
     layer_shell_client_header,
     layer_shell_private_code,

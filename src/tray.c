@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <gio/gio.h>
+#include <signal.h>
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
@@ -45,6 +46,8 @@ typedef struct tray_item {
   char *path;    /* "/org/blueman/sni" */
   char *theme_path;
   cairo_surface_t *icon;
+  char title[96]; /* Title, or Id when Title is empty (action popup) */
+  int pid;        /* process owning the bus name, 0 = unknown */
   guint props_sub;
   guint item_sub;
   bool ready;  /* properties were read (or the read failed) at least once */
@@ -889,6 +892,88 @@ static char *resolve_owner(GDBusConnection *connection, const char *service) {
   return copy;
 }
 
+/* True when the service is exported by the StatusNotifierWatcher process
+ * itself (some trays, e.g. Vicinae, host their own icon). Killing it would
+ * take the whole tray down. */
+static bool service_is_watcher(GDBusConnection *connection,
+                               const char *service) {
+  char *watcher = resolve_owner(connection, SNI_WATCHER);
+  char *owner = resolve_owner(connection, service);
+  const bool same =
+      watcher != NULL && owner != NULL && strcmp(watcher, owner) == 0;
+  g_free(watcher);
+  g_free(owner);
+  return same;
+}
+
+/* PID of the process that owns a bus name. The tray action popup kills that
+ * process, so this is resolved on the same connection the item uses. */
+static int resolve_pid(GDBusConnection *connection, const char *service) {
+  if (connection == NULL || service == NULL || service[0] == '\0') {
+    return 0;
+  }
+
+  GError *error = NULL;
+  GVariant *reply = g_dbus_connection_call_sync(
+      connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+      "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+      g_variant_new("(s)", service), G_VARIANT_TYPE("(u)"),
+      G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+  if (reply == NULL) {
+    tlog("debar tray: cannot resolve pid of %s: %s", service,
+         error != NULL ? error->message : "unknown error");
+    g_clear_error(&error);
+    return 0;
+  }
+
+  guint32 pid = 0;
+  g_variant_get(reply, "(u)", &pid);
+  g_variant_unref(reply);
+  return pid <= (guint32)G_MAXINT ? (int)pid : 0;
+}
+
+/* Last-resort label for items whose Title and Id are both empty. */
+static void proc_comm(int pid, char *out, size_t size) {
+  char path[40];
+  snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+
+  FILE *f = fopen(path, "r");
+  if (f == NULL) {
+    out[0] = '\0';
+    return;
+  }
+  if (fgets(out, (int)size, f) == NULL) {
+    out[0] = '\0';
+  }
+  fclose(f);
+  out[strcspn(out, "\n")] = '\0';
+}
+
+/* Some SNI items are exported by a proxy or a panel on behalf of the app.
+ * Killing that process would take down every item it hosts (or the panel
+ * itself), so those are refused. */
+static bool pid_is_protected(int pid) {
+  static const char *const PROTECTED[] = {
+      "indicator-application", "indicator-application-service",
+      "xembedsniproxy",        "snixembed",
+      "kded5",                 "kded6",
+      "plasmashell",           "waybar",
+      "swaybar",               "sfwbar",
+      "yambar",                "tint2",
+      "xfce4-panel",           "mate-panel",
+      "lxpanel",               "trayer",
+  };
+
+  char comm[64];
+  proc_comm(pid, comm, sizeof(comm));
+  for (size_t i = 0; i < G_N_ELEMENTS(PROTECTED); i++) {
+    if (strcmp(comm, PROTECTED[i]) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static void refresh_item(tray_t *t, const char *service, const char *path) {
   GDBusConnection *connection = NULL;
   g_mutex_lock(&t->mutex);
@@ -943,6 +1028,20 @@ static void refresh_item(tray_t *t, const char *service, const char *path) {
       limit_icon_size(icon_from_properties(properties, theme_copy));
   const bool hidden = item_is_hidden(properties, service, path);
 
+  /* Name and PID for the tray action popup (see tray_entries). */
+  const char *title = NULL;
+  const char *id = NULL;
+  (void)g_variant_lookup(properties, "Title", "&s", &title);
+  (void)g_variant_lookup(properties, "Id", "&s", &id);
+  const char *pick = title != NULL && title[0] != '\0' ? title : id;
+  char title_buf[96];
+  snprintf(title_buf, sizeof(title_buf), "%.*s", (int)sizeof(title_buf) - 1,
+           pick != NULL ? pick : "");
+  const int pid = resolve_pid(connection, service);
+  if (title_buf[0] == '\0' && pid > 0) {
+    proc_comm(pid, title_buf, sizeof(title_buf));
+  }
+
   g_variant_unref(properties);
   g_variant_unref(reply);
   g_object_unref(connection);
@@ -961,6 +1060,12 @@ static void refresh_item(tray_t *t, const char *service, const char *path) {
     }
     item->hidden = hidden;
     item->ready = true;
+    if (title_buf[0] != '\0') {
+      snprintf(item->title, sizeof(item->title), "%s", title_buf);
+    }
+    if (pid > 0) {
+      item->pid = pid;
+    }
     if (icon != NULL) {
       if (item->icon != NULL) {
         cairo_surface_destroy(item->icon);
@@ -1460,4 +1565,105 @@ void tray_activate(tray_t *t, int index, bool secondary) {
   GThread *thread = g_thread_new("debar-tray-activate", activate_thread,
                                  activation);
   g_thread_unref(thread);
+}
+
+int tray_entries(tray_t *t, tray_entry_t *out, int max) {
+  if (t == NULL || out == NULL || max <= 0) {
+    return 0;
+  }
+
+  int count = 0;
+  g_mutex_lock(&t->mutex);
+  for (int i = 0; i < t->count && count < max; i++) {
+    if (!item_visible(&t->items[i])) {
+      continue;
+    }
+    tray_entry_t *entry = &out[count++];
+    memset(entry, 0, sizeof(*entry));
+    snprintf(entry->title, sizeof(entry->title), "%s", t->items[i].title);
+    entry->pid = t->items[i].pid;
+    entry->icon = t->items[i].icon != NULL
+                      ? cairo_surface_reference(t->items[i].icon)
+                      : NULL;
+  }
+  g_mutex_unlock(&t->mutex);
+  return count;
+}
+
+void tray_entries_free(tray_entry_t *out, int count) {
+  if (out == NULL) {
+    return;
+  }
+  for (int i = 0; i < count; i++) {
+    if (out[i].icon != NULL) {
+      cairo_surface_destroy(out[i].icon);
+      out[i].icon = NULL;
+    }
+  }
+}
+
+typedef struct tray_kill_request {
+  GDBusConnection *connection;
+  char *service;
+  char title[96];
+} tray_kill_request_t;
+
+/* Runs off the bar's thread: resolves the PID again (a stale cached PID may
+ * already belong to another process) and sends SIGTERM. */
+static gpointer kill_thread(gpointer data) {
+  tray_kill_request_t *request = data;
+  const int pid = resolve_pid(request->connection, request->service);
+
+  if (pid <= 0) {
+    tlog("debar tray: cannot stop %s: PID unknown", request->title);
+  } else if (pid == 1 || pid == (int)getpid()) {
+    tlog("debar tray: refusing to stop %s (pid %d)", request->title, pid);
+  } else if (pid_is_protected(pid)) {
+    tlog("debar tray: refusing to stop %s: pid %d is a tray proxy/panel",
+         request->title, pid);
+  } else if (service_is_watcher(request->connection, request->service)) {
+    tlog("debar tray: refusing to stop %s: it owns the StatusNotifierWatcher",
+         request->title);
+  } else if (kill(pid, SIGTERM) == 0) {
+    tlog("debar tray: sent SIGTERM to %s (pid %d)", request->title, pid);
+  } else {
+    tlog("debar tray: cannot stop %s (pid %d): %s", request->title, pid,
+         strerror(errno));
+  }
+
+  g_object_unref(request->connection);
+  g_free(request->service);
+  g_free(request);
+  return NULL;
+}
+
+bool tray_entry_kill(tray_t *t, int index) {
+  if (t == NULL || index < 0) {
+    return false;
+  }
+
+  tray_kill_request_t *request = g_new0(tray_kill_request_t, 1);
+  g_mutex_lock(&t->mutex);
+  const int real = visible_to_real_locked(t, index);
+  if (real < 0 || t->connection == NULL) {
+    g_mutex_unlock(&t->mutex);
+    g_free(request);
+    return false;
+  }
+  const tray_item_t *item = &t->items[real];
+  if (item->pid > 0 && pid_is_protected(item->pid)) {
+    g_mutex_unlock(&t->mutex);
+    g_free(request);
+    return false;
+  }
+  request->connection = g_object_ref(t->connection);
+  request->service = g_strdup(item->service);
+  snprintf(request->title, sizeof(request->title), "%s",
+           item->title[0] != '\0' ? item->title : "item");
+  g_mutex_unlock(&t->mutex);
+
+  tlog("debar tray: stopping %d (%s)", index, request->title);
+  GThread *thread = g_thread_new("debar-tray-kill", kill_thread, request);
+  g_thread_unref(thread);
+  return true;
 }
