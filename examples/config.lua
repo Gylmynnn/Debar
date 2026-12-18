@@ -49,4 +49,6 @@ return {
   volume_scale     = 1.0,
   brightness_scale = 1.0,
   tasks_scale      = 1.0,
+  player_scale     = 1.0,
+  power_scale      = 1.0,
 }

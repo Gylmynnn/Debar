@@ -17,14 +17,14 @@
 /* ---------------- theme (sampled from the reference screenshot) ---------- */
 static const char *COL_WHITE = "#ffffff";    /* numbers inside pills, ghosts */
 static const char *COL_MINT = "#94e2d5";     /* cpu pill */
-static const char *COL_SALMON = "#e57474";   /* ram pill, pac-man, firefox */
-static const char *COL_GOLD = "#e5c76b";     /* crown */
+static const char *COL_SALMON = "#e57474";   /* ram pill, pac-man, firefox, power glyph */
+static const char *COL_GOLD = "#e5c76b";     /* crown, Wi-Fi glyph */
 static const char *COL_CYAN = "#6cbfbf";     /* occupied workspace ghost */
 static const char *COL_VOL = "#a6e3a1";      /* speaker */
 static const char *COL_BRI = "#89b4fa";      /* brightness */
-static const char *COL_BT = "#67b0e8";     /* wifi glyph (everblush blue) */
-static const char *COL_WALL = "#8ccf7e";   /* wallpaper glyph (everblush green) */
-// static const char *COL_WIFI = "#c47fd5";       /* bluetooth glyph (everblush magenta) */
+static const char *COL_BT = "#67b0e8";       /* bluetooth glyph (everblush blue) */
+static const char *COL_WALL = "#8ccf7e";     /* wallpaper glyph (everblush green) */
+static const char *COL_PLAYER = "#8ccf7e"; /* player badge and cava bars */
 static const char *COL_BORDER = "#232a2d";   /* popup border (everblush gray) */
 static const char *COL_MUTED = "#4f5456";    /* speaker while muted */
 
@@ -33,6 +33,10 @@ static const char *COL_MUTED = "#4f5456";    /* speaker while muted */
 // #define NF_BLUETOOTH "\xef\x8a\x94" /* U+F294  nf-fa-bluetooth_b */
 #define NF_BLUETOOTH "\uf293"   /* atau "\xEF\x8A\x94" untuk UTF-8 */
 #define NF_IMAGE "\xef\x80\xbe" /* U+F03E  nf-fa-image */
+#define NF_POWER "\xef\x80\x91"      /* U+F011  nf-fa-power_off */
+#define NF_POWER_MOON "\xef\x86\x86" /* U+F186  nf-fa-moon_o (sleep) */
+#define NF_POWER_REFRESH "\xef\x80\xa1" /* U+F021 nf-fa-refresh (restart) */
+#define NF_POWER_SNOW "\xef\x8b\x9c" /* U+F2DC nf-fa-snowflake_o (hibernate) */
 static int create_shared_memory(size_t size) {
   int fd = memfd_create("debar-shm", MFD_CLOEXEC);
   if (fd < 0) {
@@ -515,6 +519,155 @@ static void draw_popup_border(cairo_t *cr, double width, double height,
   cairo_stroke(cr);
 }
 
+/* --- Music player glyphs and cava visualizer ----------------------------- */
+
+/* Play triangle (playing == false) or two pause bars (playing == true),
+ * centered on (cx, cy) with the given icon height. */
+static void draw_play_pause(cairo_t *cr, double cx, double cy, bool playing,
+                            double size, const char *color, double alpha) {
+  set_source_hex_a(cr, color, alpha);
+  if (playing) {
+    const double bar_w = size * 0.30;
+    const double gap = size * 0.24;
+    const double left = cx - gap / 2.0 - bar_w;
+    rounded_rect(cr, left, cy - size / 2.0, bar_w, size, bar_w * 0.35);
+    cairo_fill(cr);
+    rounded_rect(cr, left + bar_w + gap, cy - size / 2.0, bar_w, size,
+                 bar_w * 0.35);
+    cairo_fill(cr);
+  } else {
+    const double h = size * 0.52;
+    const double left = cx - size * 0.28;
+    const double right = cx + size * 0.46;
+    cairo_new_path(cr);
+    cairo_move_to(cr, left, cy - h);
+    cairo_line_to(cr, right, cy);
+    cairo_line_to(cr, left, cy + h);
+    cairo_close_path(cr);
+    cairo_fill_preserve(cr);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_line_width(cr, size * 0.14);
+    cairo_stroke(cr);
+  }
+}
+
+/* Beamed eighth-note music glyph centered on (cx, cy). */
+static void draw_music_note(cairo_t *cr, double cx, double cy, double size,
+                            const char *color, double alpha) {
+  set_source_hex_a(cr, color, alpha);
+  const double u = size / 16.0;
+
+  cairo_save(cr);
+  cairo_translate(cr, cx - 3.8 * u, cy + 4.3 * u);
+  cairo_rotate(cr, -0.32);
+  cairo_scale(cr, 2.6 * u, 1.85 * u);
+  cairo_new_path(cr);
+  cairo_arc(cr, 0.0, 0.0, 1.0, 0.0, 2.0 * M_PI);
+  cairo_restore(cr);
+  cairo_fill(cr);
+
+  cairo_save(cr);
+  cairo_translate(cr, cx + 3.8 * u, cy + 2.2 * u);
+  cairo_rotate(cr, -0.32);
+  cairo_scale(cr, 2.6 * u, 1.85 * u);
+  cairo_new_path(cr);
+  cairo_arc(cr, 0.0, 0.0, 1.0, 0.0, 2.0 * M_PI);
+  cairo_restore(cr);
+  cairo_fill(cr);
+
+  /* left and right stems */
+  rounded_rect(cr, cx - 1.95 * u, cy - 6.8 * u, 1.25 * u, 11.0 * u, 0.4 * u);
+  cairo_fill(cr);
+  rounded_rect(cr, cx + 5.15 * u, cy - 4.8 * u, 1.25 * u, 7.2 * u, 0.4 * u);
+  cairo_fill(cr);
+
+  /* slanted beam joining the stems */
+  cairo_new_path(cr);
+  cairo_move_to(cr, cx - 1.95 * u, cy - 6.8 * u);
+  cairo_line_to(cr, cx + 6.4 * u, cy - 4.8 * u);
+  cairo_line_to(cr, cx + 6.4 * u, cy - 2.95 * u);
+  cairo_line_to(cr, cx - 1.95 * u, cy - 4.95 * u);
+  cairo_close_path(cr);
+  cairo_fill(cr);
+}
+
+/* Previous / next track glyph: a triangle plus a bar on the side it skips
+ * towards. */
+static void draw_track_skip(cairo_t *cr, double cx, double cy, bool next,
+                            double size, const char *color, double alpha) {
+  const double h = size * 0.46;
+  const double bar_w = size * 0.12;
+  const double gap = size * 0.08;
+  set_source_hex_a(cr, color, alpha);
+  cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+  cairo_save(cr);
+  if (next) {
+    cairo_translate(cr, cx, cy);
+  } else {
+    cairo_translate(cr, cx, cy);
+    cairo_scale(cr, -1.0, 1.0);
+  }
+  cairo_new_path(cr);
+  cairo_move_to(cr, -size * 0.42, -h);
+  cairo_line_to(cr, size * 0.04, 0.0);
+  cairo_line_to(cr, -size * 0.42, h);
+  cairo_close_path(cr);
+  cairo_fill_preserve(cr);
+  cairo_set_line_width(cr, size * 0.12);
+  cairo_stroke(cr);
+  rounded_rect(cr, size * 0.04 + gap, -h - size * 0.04, bar_w,
+               h * 2.0 + size * 0.08, bar_w * 0.4);
+  cairo_fill(cr);
+  cairo_restore(cr);
+}
+
+/* Draws `dst` bars sampled from `src` (PLAYER_BARS values, 0..1) inside the
+ * rectangle (x, y, w, h), bottom-aligned. NULL src draws idle bars. */
+static void draw_cava_bars(cairo_t *cr, double x, double y, double w, double h,
+                           const double *src, int dst, const char *active,
+                           const char *idle) {
+  if (dst <= 0 || w <= 0.0 || h <= 0.0) {
+    return;
+  }
+  const double step = w / (double)dst;
+  double bar_w = step * 0.56;
+  if (bar_w > 6.0) {
+    bar_w = 6.0;
+  }
+  if (bar_w < 1.4) {
+    bar_w = 1.4;
+  }
+  const double base = y + h;
+  for (int i = 0; i < dst; i++) {
+    double v = 0.0;
+    if (src != NULL) {
+      if (dst >= PLAYER_BARS) {
+        v = src[i < PLAYER_BARS ? i : PLAYER_BARS - 1];
+      } else {
+        const int a = i * PLAYER_BARS / dst;
+        const int b = (i + 1) * PLAYER_BARS / dst;
+        int n = 0;
+        double sum = 0.0;
+        for (int k = a; k < b && k < PLAYER_BARS; k++) {
+          sum += src[k];
+          n++;
+        }
+        v = n > 0 ? sum / (double)n : 0.0;
+      }
+    }
+    if (v < 0.0) {
+      v = 0.0;
+    } else if (v > 1.0) {
+      v = 1.0;
+    }
+    const double bh = v <= 0.005 ? 2.0 : 2.0 + v * (h - 2.0);
+    set_source_hex(cr, v <= 0.005 ? idle : active);
+    const double cx = x + step * ((double)i + 0.5);
+    rounded_rect(cr, cx - bar_w / 2.0, base - bh, bar_w, bh, bar_w / 2.0);
+    cairo_fill(cr);
+  }
+}
+
 /* ---------------- layout ------------------------------------------------- */
 
 #define WS_STEP 30.0        /* px between workspace icon centers */
@@ -563,6 +716,37 @@ bool render_clock_span(const bar_config_t *config, const modules_data_t *data,
   *x_out = (double)config->padding.left + ws_w + (double)config->gap;
   *w_out = 49.5 + text_w + 26.5;
   return true;
+}
+
+#define PLAYER_BADGE_W 48.0
+#define PLAYER_CAVA_W 128.0
+#define PLAYER_PILL_WIDTH (PLAYER_BADGE_W + 15.0 + PLAYER_CAVA_W + 15.0)
+
+bool render_player_pill_hit(const bar_config_t *config,
+                            const modules_data_t *data, double bar_width,
+                            double px, double py, double *center_x) {
+  (void)bar_width;
+  if (config == NULL || data == NULL) {
+    return false;
+  }
+  const double pill_y = config->padding.top;
+  if (py < pill_y || py > pill_y + config->pill_height) {
+    return false;
+  }
+
+  double clock_x = 0.0;
+  double clock_w = 0.0;
+  if (!render_clock_span(config, data, &clock_x, &clock_w)) {
+    return false;
+  }
+  const double left = clock_x + clock_w + (double)config->gap;
+  if (px >= left && px <= left + PLAYER_PILL_WIDTH) {
+    if (center_x != NULL) {
+      *center_x = left + PLAYER_PILL_WIDTH / 2.0;
+    }
+    return true;
+  }
+  return false;
 }
 
 /* ---- right-cluster geometry (shared by drawing and hit-testing) --------- */
@@ -640,12 +824,13 @@ static double volume_pill_width(const bar_config_t *config,
   return 15.6 + vol_part + bri_part + 21.5;
 }
 
-/* The icon strip: Wi-Fi and Bluetooth, ending 31.6 px left of the volume
- * pill. */
+/* The icon strip: Wi-Fi, Bluetooth and power, ending 31.6 px left of the
+ * volume pill. */
 #define APP_STEP 38.3
-#define APP_COUNT 2
+#define APP_COUNT 3
 #define APP_WIFI_INDEX 0
 #define APP_BLUETOOTH_INDEX 1
+#define APP_POWER_INDEX 2
 
 static double app_strip_last(const bar_config_t *config,
                              const modules_data_t *data, int tray_items,
@@ -671,6 +856,7 @@ render_status_icon_t render_status_icon_hit(const bar_config_t *config,
   const double first = last - (APP_COUNT - 1) * APP_STEP;
   const double wifi_cx = first + APP_WIFI_INDEX * APP_STEP;
   const double bt_cx = first + APP_BLUETOOTH_INDEX * APP_STEP;
+  const double power_cx = first + APP_POWER_INDEX * APP_STEP;
 
   if (px >= wifi_cx - APP_STEP / 2.0 && px < wifi_cx + APP_STEP / 2.0) {
     if (center_x != NULL) {
@@ -683,6 +869,12 @@ render_status_icon_t render_status_icon_hit(const bar_config_t *config,
       *center_x = bt_cx;
     }
     return RENDER_ICON_BLUETOOTH;
+  }
+  if (px >= power_cx - APP_STEP / 2.0 && px < power_cx + APP_STEP / 2.0) {
+    if (center_x != NULL) {
+      *center_x = power_cx;
+    }
+    return RENDER_ICON_POWER;
   }
   return RENDER_ICON_NONE;
 }
@@ -900,7 +1092,8 @@ bool render_tray_area_hit(const bar_config_t *config, tray_t *tray,
 }
 
 void render_bar(bar_buffer_t *buffer, const bar_config_t *config,
-                const modules_data_t *data, tray_t *tray) {
+                const modules_data_t *data, tray_t *tray,
+                const player_info_t *player) {
   if (buffer == NULL || config == NULL || data == NULL) {
     return;
   }
@@ -969,6 +1162,27 @@ void render_bar(bar_buffer_t *buffer, const bar_config_t *config,
                config->foreground);
     x += w + gap;
   }
+
+  /* music player pill: green music badge + cava visualizer */
+  {
+    const double w = PLAYER_PILL_WIDTH;
+    const double badge = PLAYER_BADGE_W;
+    const double px0 = x;
+    split_rect(cr, px0 + badge, pill_y, w - badge, pill_h, 0.0, radius);
+    set_source_hex(cr, seg);
+    cairo_fill(cr);
+    split_rect(cr, px0, pill_y, badge, pill_h, radius, 0.0);
+    set_source_hex(cr, COL_PLAYER);
+    cairo_fill(cr);
+
+    const bool available = player != NULL && player->available;
+    draw_music_note(cr, px0 + badge / 2.0, mid_y, 16.0, seg,
+                    available ? 1.0 : 0.6);
+    draw_cava_bars(cr, px0 + badge + 15.0, pill_y + 8.0, PLAYER_CAVA_W,
+                   pill_h - 16.0, player != NULL ? player->bars : NULL, 16,
+                   COL_PLAYER, "#3b4346");
+    x += w + gap;
+  }
   (void)x;
 
   /* ---- right cluster (laid out from the right edge) ------------------- */
@@ -1025,16 +1239,18 @@ void render_bar(bar_buffer_t *buffer, const bar_config_t *config,
     }
   }
 
-  /* Wi-Fi and Bluetooth (Nerd Font glyphs) open their manager popups; an
-   * icon is dimmed while its radio is known to be off. The wallpaper glyph
-   * (green) sits one step left of the Wi-Fi icon. */
+  /* Wi-Fi, Bluetooth and power (Nerd Font glyphs) open their manager popups;
+   * network icons are dimmed while their radio is known to be off. The
+   * wallpaper glyph (green) sits one step left of the Wi-Fi icon. */
   const double app_step = APP_STEP;
   const double app_last = vol_left - 31.6;
   const double app_first = app_last - (APP_COUNT - 1) * app_step;
   draw_nerd_icon(cr, config, app_first + APP_WIFI_INDEX * app_step, mid_y,
-                 NF_WIFI, 18.0, COL_SALMON, data->net_wifi == 1 ? 0.35 : 1.0);
+                 NF_WIFI, 18.0, COL_GOLD, data->net_wifi == 1 ? 0.35 : 1.0);
   draw_nerd_icon(cr, config, app_first + APP_BLUETOOTH_INDEX * app_step, mid_y,
                  NF_BLUETOOTH, 20.0, COL_BT, data->net_bt == 1 ? 0.35 : 1.0);
+  draw_nerd_icon(cr, config, app_first + APP_POWER_INDEX * app_step, mid_y,
+                 NF_POWER, 18.0, COL_SALMON, 1.0);
   draw_nerd_icon(cr, config, app_first - app_step, mid_y, NF_IMAGE, 18.0,
                  COL_WALL, 1.0);
 
@@ -1299,6 +1515,51 @@ static void draw_text_fit(cairo_t *cr, PangoFontDescription *font, double px,
   const double baseline = pango_layout_get_baseline(layout) / (double)PANGO_SCALE;
   set_source_hex(cr, color);
   cairo_move_to(cr, x, cap_cy + px * 0.365 - baseline);
+  pango_cairo_show_layout(cr, layout);
+  g_object_unref(layout);
+}
+
+/* Multi-line text block with word/character wrapping and an ellipsis after
+ * max_lines. top_y is the top of the first line box. */
+static void draw_text_wrapped(cairo_t *cr, PangoFontDescription *font,
+                              double px, const char *text, double x,
+                              double top_y, double max_w, int max_lines,
+                              const char *color, bool centered) {
+  (void)px;
+  PangoLayout *layout = pango_cairo_create_layout(cr);
+  pango_layout_set_font_description(layout, font);
+  pango_layout_set_text(layout, text, -1);
+  pango_layout_set_width(layout, (int)(max_w * PANGO_SCALE));
+  pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+  pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+  pango_layout_set_alignment(layout,
+                             centered ? PANGO_ALIGN_CENTER : PANGO_ALIGN_LEFT);
+  if (max_lines > 0) {
+    pango_layout_set_height(layout, -max_lines);
+  }
+
+  set_source_hex(cr, color);
+  cairo_move_to(cr, x, top_y);
+  pango_cairo_show_layout(cr, layout);
+  g_object_unref(layout);
+}
+
+/* Single-line ellipsized text centered on cx. */
+static void draw_text_fit_center(cairo_t *cr, PangoFontDescription *font,
+                                 double px, const char *text, double cx,
+                                 double cap_cy, double max_w,
+                                 const char *color) {
+  PangoLayout *layout = pango_cairo_create_layout(cr);
+  pango_layout_set_font_description(layout, font);
+  pango_layout_set_text(layout, text, -1);
+  pango_layout_set_width(layout, (int)(max_w * PANGO_SCALE));
+  pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+  pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
+
+  const double baseline = pango_layout_get_baseline(layout) / (double)PANGO_SCALE;
+  set_source_hex(cr, color);
+  cairo_move_to(cr, cx - max_w / 2.0,
+                cap_cy + px * 0.365 - baseline);
   pango_cairo_show_layout(cr, layout);
   g_object_unref(layout);
 }
@@ -2615,6 +2876,484 @@ void render_wallpopup(bar_buffer_t *buffer, const bar_config_t *config,
                 width - 2.0 * WP_PAD, ui->status_error ? COL_SALMON : CAL_HINT);
 
   pango_font_description_free(font_title);
+  pango_font_description_free(font_small);
+  pango_font_description_free(font_tiny);
+  cairo_destroy(cr);
+  cairo_surface_flush(buffer->surface);
+}
+
+/* ---------------- music player popup --------------------------------------- */
+
+/* Layout, in popup pixels. Shared by drawing and render_playerpopup_hit(). */
+#define PP_ART_CX (PLAYERPOPUP_WIDTH / 2.0)
+#define PP_ART_CY 156.0
+#define PP_ART_R 118.0
+#define PP_RING_R 130.0
+#define PP_RING_W 4.5
+#define PP_CTRL_BAR_Y 256.0
+#define PP_CTRL_BAR_W 172.0
+#define PP_CTRL_BAR_H 52.0
+#define PP_CTRL_Y 282.0
+#define PP_CTRL_BTN_DX 52.0
+#define PP_META_Y 334.0
+#define PP_TITLE_Y 348.0
+#define PP_ARTIST_Y 414.0
+#define PP_ALBUM_Y 436.0
+#define PP_CAVA_Y 456.0
+#define PP_CAVA_H 52.0
+#define PP_CAVA_FREQ_Y 520.0
+#define PP_SLIDER_X0 22.0
+#define PP_SLIDER_X1 (PLAYERPOPUP_WIDTH - 22.0)
+#define PP_SLIDER_Y 550.0
+#define PP_SLIDER_H 6.0
+#define PP_TIME_Y 572.0
+#define PP_TEXT_X 22.0
+#define PP_TEXT_W (PLAYERPOPUP_WIDTH - 44.0)
+#define PP_FOOTER_Y 606.0
+
+static double pp_fraction(const player_info_t *player) {
+  if (player == NULL || !player->available || player->length_us <= 0) {
+    return 0.0;
+  }
+  double frac = (double)player->position_us / (double)player->length_us;
+  if (frac < 0.0) {
+    frac = 0.0;
+  } else if (frac > 1.0) {
+    frac = 1.0;
+  }
+  return frac;
+}
+
+playerpopup_hit_kind_t render_playerpopup_hit(double px, double py,
+                                             double *progress_out) {
+  if (px < 0.0 || px >= PLAYERPOPUP_WIDTH || py < 0.0 ||
+      py >= PLAYERPOPUP_HEIGHT) {
+    return PLAYERPOPUP_HIT_NONE;
+  }
+
+  /* progress bar: generous hit box around the thin track */
+  if (py >= PP_SLIDER_Y - 15.0 && py <= PP_SLIDER_Y + 15.0 &&
+      px >= PP_SLIDER_X0 - 10.0 && px <= PP_SLIDER_X1 + 10.0) {
+    if (progress_out != NULL) {
+      double frac = (px - PP_SLIDER_X0) / (PP_SLIDER_X1 - PP_SLIDER_X0);
+      if (frac < 0.0) {
+        frac = 0.0;
+      } else if (frac > 1.0) {
+        frac = 1.0;
+      }
+      *progress_out = frac;
+    }
+    return PLAYERPOPUP_HIT_PROGRESS;
+  }
+
+  const double cx = PLAYERPOPUP_WIDTH / 2.0;
+  const double dx = px - cx;
+  const double dy = py - PP_CTRL_Y;
+  if (dx * dx + dy * dy <= 30.0 * 30.0) {
+    return PLAYERPOPUP_HIT_PLAY;
+  }
+  const double prev_dx = px - (cx - PP_CTRL_BTN_DX);
+  if (prev_dx * prev_dx + dy * dy <= 24.0 * 24.0) {
+    return PLAYERPOPUP_HIT_PREV;
+  }
+  const double next_dx = px - (cx + PP_CTRL_BTN_DX);
+  if (next_dx * next_dx + dy * dy <= 24.0 * 24.0) {
+    return PLAYERPOPUP_HIT_NEXT;
+  }
+  return PLAYERPOPUP_HIT_NONE;
+}
+
+static void format_player_time(long long us, char *out, size_t cap) {
+  if (us < 0) {
+    snprintf(out, cap, "--:--");
+    return;
+  }
+  long long total = us / 1000000LL;
+  if (total < 0) {
+    total = 0;
+  }
+  const long long hours = total / 3600LL;
+  const long long minutes = (total % 3600LL) / 60LL;
+  const long long seconds = total % 60LL;
+  if (hours > 0) {
+    snprintf(out, cap, "%lld:%02lld:%02lld", hours, minutes, seconds);
+  } else {
+    snprintf(out, cap, "%lld:%02lld", minutes, seconds);
+  }
+}
+
+/* Circular album art with a progress ring and playhead knob. */
+static void draw_cover_circle(cairo_t *cr, const bar_config_t *config,
+                              const player_info_t *player, bool available,
+                              double frac) {
+  const double cx = PP_ART_CX;
+  const double cy = PP_ART_CY;
+  const double radius = PP_ART_R;
+  const double ring = PP_RING_R;
+
+  /* progress track */
+  cairo_set_line_width(cr, PP_RING_W);
+  cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+  cairo_new_path(cr);
+  cairo_arc(cr, cx, cy, ring, 0.0, 2.0 * M_PI);
+  set_source_hex(cr, config->segment);
+  cairo_stroke(cr);
+
+  if (available && frac > 0.0) {
+    cairo_new_path(cr);
+    cairo_arc(cr, cx, cy, ring, -M_PI / 2.0,
+              -M_PI / 2.0 + 2.0 * M_PI * frac);
+    set_source_hex(cr, COL_PLAYER);
+    cairo_stroke(cr);
+  }
+
+  /* album art disc */
+  cairo_new_path(cr);
+  cairo_arc(cr, cx, cy, radius, 0.0, 2.0 * M_PI);
+  set_source_hex(cr, config->segment);
+  cairo_fill(cr);
+
+  bool drew = false;
+  cairo_surface_t *cover =
+      available && player != NULL ? (cairo_surface_t *)player->cover : NULL;
+  if (cover != NULL &&
+      cairo_surface_status(cover) == CAIRO_STATUS_SUCCESS &&
+      cairo_surface_get_type(cover) == CAIRO_SURFACE_TYPE_IMAGE) {
+    const int sw = cairo_image_surface_get_width(cover);
+    const int sh = cairo_image_surface_get_height(cover);
+    if (sw > 0 && sh > 0) {
+      const double diameter = radius * 2.0;
+      const double sx = diameter / (double)sw;
+      const double sy = diameter / (double)sh;
+      const double scale = sx > sy ? sx : sy;
+      cairo_save(cr);
+      cairo_new_path(cr);
+      cairo_arc(cr, cx, cy, radius, 0.0, 2.0 * M_PI);
+      cairo_clip(cr);
+      cairo_translate(cr, cx, cy);
+      cairo_scale(cr, scale, scale);
+      cairo_translate(cr, -sw / 2.0, -sh / 2.0);
+      cairo_set_source_surface(cr, cover, 0.0, 0.0);
+      cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+      cairo_paint(cr);
+      cairo_restore(cr);
+      drew = true;
+    }
+  }
+
+  if (!drew) {
+    draw_music_note(cr, cx, cy, 48.0, available ? CAL_HINT : CAL_DIM,
+                    available ? 0.8 : 0.55);
+  }
+
+  /* a faint rim separates the art from the popup background */
+  cairo_new_path(cr);
+  cairo_arc(cr, cx, cy, radius, 0.0, 2.0 * M_PI);
+  set_source_hex_a(cr, CAL_HINT, 0.20);
+  cairo_set_line_width(cr, 1.0);
+  cairo_stroke(cr);
+
+  if (available && player != NULL && player->length_us > 0) {
+    const double angle = -M_PI / 2.0 + 2.0 * M_PI * frac;
+    const double kx = cx + cos(angle) * ring;
+    const double ky = cy + sin(angle) * ring;
+    const double bar_x = PP_ART_CX - PP_CTRL_BAR_W / 2.0;
+    const bool under_controls =
+        kx >= bar_x - 9.0 && kx <= bar_x + PP_CTRL_BAR_W + 9.0 &&
+        ky >= PP_CTRL_BAR_Y - 9.0 &&
+        ky <= PP_CTRL_BAR_Y + PP_CTRL_BAR_H + 9.0;
+    if (!under_controls) {
+      set_source_hex(cr, config->background);
+      cairo_new_path(cr);
+      cairo_arc(cr, kx, ky, 9.0, 0.0, 2.0 * M_PI);
+      cairo_fill(cr);
+      set_source_hex(cr, config->foreground);
+      cairo_new_path(cr);
+      cairo_arc(cr, kx, ky, 6.0, 0.0, 2.0 * M_PI);
+      cairo_fill(cr);
+    }
+  }
+}
+
+void render_player_popup(bar_buffer_t *buffer, const bar_config_t *config,
+                         const player_info_t *player,
+                         const playerpopup_ui_t *ui) {
+  if (buffer == NULL || config == NULL || ui == NULL) {
+    return;
+  }
+
+  const double s = config->player_scale > 0.0 ? config->player_scale : 1.0;
+  const double width = PLAYERPOPUP_WIDTH;
+  const double height = PLAYERPOPUP_HEIGHT;
+  const double mid_x = width / 2.0;
+  cairo_t *cr = sys_popup_begin(buffer, config, s, width, height);
+  sys_fonts_t f = sys_fonts_new(config);
+  PangoFontDescription *font_meta =
+      make_font_px(config, PANGO_WEIGHT_BOLD, 10.0);
+  PangoFontDescription *font_title =
+      make_font_px(config, PANGO_WEIGHT_BOLD, 19.0);
+  PangoFontDescription *font_hint =
+      make_font_px(config, PANGO_WEIGHT_NORMAL, 9.0);
+
+  const char *fg = config->foreground;
+  const bool available = player != NULL && player->available;
+  const bool playing =
+      available && player->status == PLAYER_STATUS_PLAYING;
+  const bool paused = available && player->status == PLAYER_STATUS_PAUSED;
+
+  const char *status_text =
+      !available ? "No player" : playing ? "Playing" : paused ? "Paused"
+                                                             : "Stopped";
+  const double frac = pp_fraction(player);
+
+  draw_cover_circle(cr, config, player, available, frac);
+
+  /* floating transport controls over the bottom of the disc */
+  const double ctrl_x = mid_x - PP_CTRL_BAR_W / 2.0;
+  rounded_rect(cr, ctrl_x, PP_CTRL_BAR_Y, PP_CTRL_BAR_W, PP_CTRL_BAR_H, 13.0);
+  set_source_hex(cr, config->segment);
+  cairo_fill(cr);
+  rounded_rect(cr, ctrl_x + 0.5, PP_CTRL_BAR_Y + 0.5, PP_CTRL_BAR_W - 1.0,
+               PP_CTRL_BAR_H - 1.0, 12.5);
+  set_source_hex_a(cr, CAL_HINT, 0.16);
+  cairo_set_line_width(cr, 1.0);
+  cairo_stroke(cr);
+
+  const double cy = PP_CTRL_Y;
+  const double prev_cx = mid_x - PP_CTRL_BTN_DX;
+  const double next_cx = mid_x + PP_CTRL_BTN_DX;
+  const bool prev_hover = ui->hover_kind == PLAYERPOPUP_HIT_PREV;
+  const bool play_hover = ui->hover_kind == PLAYERPOPUP_HIT_PLAY;
+  const bool next_hover = ui->hover_kind == PLAYERPOPUP_HIT_NEXT;
+
+  if (prev_hover && available) {
+    rounded_rect(cr, prev_cx - 17.0, cy - 17.0, 34.0, 34.0, 10.0);
+    set_source_hex(cr, "#2d3437");
+    cairo_fill(cr);
+  }
+  draw_track_skip(cr, prev_cx, cy, false, 14.0, available ? fg : CAL_DIM,
+                  available ? 1.0 : 0.5);
+
+  if (play_hover && available) {
+    set_source_hex_a(cr, COL_PLAYER, 0.24);
+    cairo_new_path(cr);
+    cairo_arc(cr, mid_x, cy, 27.0, 0.0, 2.0 * M_PI);
+    cairo_fill(cr);
+  }
+  cairo_new_path(cr);
+  cairo_arc(cr, mid_x, cy, 21.0, 0.0, 2.0 * M_PI);
+  set_source_hex(cr, available ? COL_PLAYER : config->segment);
+  cairo_fill(cr);
+  draw_play_pause(cr, mid_x, cy, playing, 14.0,
+                  available ? config->background : CAL_DIM,
+                  available ? 1.0 : 0.55);
+
+  if (next_hover && available) {
+    rounded_rect(cr, next_cx - 17.0, cy - 17.0, 34.0, 34.0, 10.0);
+    set_source_hex(cr, "#2d3437");
+    cairo_fill(cr);
+  }
+  draw_track_skip(cr, next_cx, cy, true, 14.0, available ? fg : CAL_DIM,
+                  available ? 1.0 : 0.5);
+
+  /* track info */
+  char title[256];
+  char artist[256];
+  char album[256];
+  char meta[160];
+  if (available) {
+    snprintf(title, sizeof(title), "%s",
+             player->title[0] != '\0' ? player->title : "Unknown title");
+    snprintf(artist, sizeof(artist), "%s",
+             player->artist[0] != '\0' ? player->artist : "Unknown artist");
+    snprintf(album, sizeof(album), "%s", player->album);
+    snprintf(meta, sizeof(meta), "%s  \xc2\xb7  %s",
+             player->player_name[0] != '\0' ? player->player_name : "MPRIS",
+             status_text);
+  } else {
+    snprintf(title, sizeof(title), "No player running");
+    snprintf(artist, sizeof(artist), "Start an MPRIS player");
+    album[0] = '\0';
+    snprintf(meta, sizeof(meta), "MPRIS  \xc2\xb7  No player");
+  }
+
+  draw_text_cap(cr, font_meta, 10.0, meta, mid_x, PP_META_Y,
+                available ? COL_GOLD : CAL_DIM, true);
+  draw_text_wrapped(cr, font_title, 16.0, title, PP_TEXT_X, PP_TITLE_Y,
+                    PP_TEXT_W, 2, available ? fg : CAL_HINT, true);
+  draw_text_fit_center(cr, f.row, 13.0, artist, mid_x, PP_ARTIST_Y, PP_TEXT_W,
+                       available ? CAL_HINT : CAL_DIM);
+  if (album[0] != '\0') {
+    draw_text_fit_center(cr, f.small, 11.0, album, mid_x, PP_ALBUM_Y,
+                         PP_TEXT_W, CAL_DIM);
+  }
+
+  /* horizontal cava strip above the timeline: no panel, just the bars */
+  draw_cava_bars(cr, PP_TEXT_X, PP_CAVA_Y, PP_TEXT_W, PP_CAVA_H,
+                 available && player != NULL ? player->bars : NULL,
+                 PLAYER_BARS, COL_PLAYER, "#3b4346");
+  draw_text_cap(cr, font_hint, 9.0, "20Hz", PP_TEXT_X, PP_CAVA_FREQ_Y,
+                CAL_DIM, false);
+  draw_text_right(cr, font_hint, 9.0, "16kHz", width - PP_TEXT_X,
+                  PP_CAVA_FREQ_Y, CAL_DIM);
+
+  /* progress slider + elapsed / total time */
+  const double kx = PP_SLIDER_X0 + (PP_SLIDER_X1 - PP_SLIDER_X0) * frac;
+  draw_meter(cr, PP_SLIDER_X0, PP_SLIDER_Y - PP_SLIDER_H / 2.0,
+             PP_SLIDER_X1 - PP_SLIDER_X0, PP_SLIDER_H, frac, COL_PLAYER,
+             config->segment);
+  if (available && player != NULL && player->length_us > 0) {
+    if (ui->hover_kind == PLAYERPOPUP_HIT_PROGRESS) {
+      set_source_hex_a(cr, COL_PLAYER, 0.24);
+      cairo_new_path(cr);
+      cairo_arc(cr, kx, PP_SLIDER_Y, 12.0, 0.0, 2.0 * M_PI);
+      cairo_fill(cr);
+    }
+    set_source_hex(cr, config->background);
+    cairo_new_path(cr);
+    cairo_arc(cr, kx, PP_SLIDER_Y, 8.5, 0.0, 2.0 * M_PI);
+    cairo_fill(cr);
+    set_source_hex(cr, COL_PLAYER);
+    cairo_new_path(cr);
+    cairo_arc(cr, kx, PP_SLIDER_Y, 6.0, 0.0, 2.0 * M_PI);
+    cairo_fill(cr);
+  }
+
+  char elapsed[32];
+  char total[32];
+  format_player_time(available && player != NULL ? player->position_us : -1,
+                     elapsed, sizeof(elapsed));
+  format_player_time(available && player != NULL ? player->length_us : -1,
+                     total, sizeof(total));
+  draw_text_cap(cr, f.small, 11.0, elapsed, PP_SLIDER_X0, PP_TIME_Y,
+                available ? fg : CAL_DIM, false);
+  draw_text_right(cr, f.small, 11.0, total, PP_SLIDER_X1, PP_TIME_Y,
+                  available ? CAL_HINT : CAL_DIM);
+
+  draw_text_cap(cr, font_hint, 9.0,
+                "Space play  \xc2\xb7  P/N track  \xc2\xb7  "
+                "\xe2\x86\x90\xe2\x86\x92 seek  \xc2\xb7  Esc close",
+                mid_x, PP_FOOTER_Y, CAL_HINT, true);
+
+  pango_font_description_free(font_meta);
+  pango_font_description_free(font_title);
+  pango_font_description_free(font_hint);
+  sys_fonts_free(&f);
+  cairo_destroy(cr);
+  cairo_surface_flush(buffer->surface);
+}
+
+/* ---------------- power menu popup ---------------------------------------- */
+
+/* Layout, in popup pixels. Shared by drawing and render_powerpopup_hit(). */
+#define POWERPOPUP_PAD 22.0
+#define POWERPOPUP_HEADER_H 56.0
+#define POWERPOPUP_LIST_TOP 68.0
+#define POWERPOPUP_ROW_H 58.0
+#define POWERPOPUP_ROW_X 10.0
+#define POWERPOPUP_ROW_W (POWERPOPUP_WIDTH - 20.0)
+#define POWERPOPUP_FOOTER_RULE_Y 314.0
+#define POWERPOPUP_FOOTER_Y 336.0
+
+int render_powerpopup_hit(double px, double py) {
+  if (px < POWERPOPUP_ROW_X || px > POWERPOPUP_ROW_X + POWERPOPUP_ROW_W) {
+    return -1;
+  }
+  for (int i = 0; i < POWER_ACTION_COUNT; i++) {
+    const double ry = POWERPOPUP_LIST_TOP + i * POWERPOPUP_ROW_H;
+    if (py >= ry + 3.0 && py <= ry + POWERPOPUP_ROW_H - 3.0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+void render_power_popup(bar_buffer_t *buffer, const bar_config_t *config,
+                        const powerpopup_ui_t *ui) {
+  if (buffer == NULL || config == NULL || ui == NULL) {
+    return;
+  }
+
+  static const char *const labels[POWER_ACTION_COUNT] = {
+      "Sleep", "Shutdown", "Restart", "Hibernate"};
+  static const char *const descs[POWER_ACTION_COUNT] = {
+      "Suspend to RAM", "Power off the system", "Reboot the system",
+      "Suspend to disk"};
+  static const char *const glyphs[POWER_ACTION_COUNT] = {
+      NF_POWER_MOON, NF_POWER, NF_POWER_REFRESH, NF_POWER_SNOW};
+  const char *const colors[POWER_ACTION_COUNT] = {
+      COL_BRI, COL_SALMON, COL_GOLD, COL_CYAN};
+
+  const double width = POWERPOPUP_WIDTH;
+  const double height = POWERPOPUP_HEIGHT;
+
+  cairo_t *cr = cairo_create(buffer->surface);
+  const double s = config->power_scale > 0.0 ? config->power_scale : 1.0;
+  cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+  cairo_paint(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  cairo_scale(cr, s, s);
+
+  draw_pill(cr, 0.0, 0.0, width, height, 16.0, config->background);
+  draw_popup_border(cr, width, height, 16.0);
+
+  PangoFontDescription *font_title =
+      make_font_px(config, PANGO_WEIGHT_BOLD, 15.0);
+  PangoFontDescription *font_row =
+      make_font_px(config, PANGO_WEIGHT_BOLD, 13.0);
+  PangoFontDescription *font_small =
+      make_font_px(config, PANGO_WEIGHT_NORMAL, 11.0);
+  PangoFontDescription *font_tiny =
+      make_font_px(config, PANGO_WEIGHT_NORMAL, 10.0);
+
+  /* header: title + session label */
+  draw_text_cap(cr, font_title, 15.0, "Power", POWERPOPUP_PAD, 30.0,
+                config->foreground, false);
+  draw_text_right(cr, font_small, 11.0, "Session", width - POWERPOPUP_PAD,
+                  31.0, CAL_HINT);
+  set_source_hex(cr, config->segment);
+  cairo_rectangle(cr, 18.0, POWERPOPUP_HEADER_H, width - 36.0, 1.0);
+  cairo_fill(cr);
+
+  const bool busy = ui->busy_action >= 0;
+  for (int i = 0; i < POWER_ACTION_COUNT; i++) {
+    const double ry = POWERPOPUP_LIST_TOP + i * POWERPOPUP_ROW_H;
+    const double cy = ry + POWERPOPUP_ROW_H / 2.0;
+    const bool hovered = ui->hover_row == i;
+    const bool selected = ui->selected == i;
+
+    if (hovered || selected) {
+      rounded_rect(cr, POWERPOPUP_ROW_X, ry + 3.0, POWERPOPUP_ROW_W,
+                   POWERPOPUP_ROW_H - 6.0, 8.0);
+      set_source_hex(cr, config->segment);
+      cairo_fill(cr);
+    }
+
+    const double icon_alpha = busy ? (ui->busy_action == i ? 0.45 : 0.3) : 1.0;
+    draw_nerd_icon(cr, config, 40.0, cy, glyphs[i], 19.0, colors[i],
+                   icon_alpha);
+    draw_text_cap(cr, font_row, 13.0, labels[i], 64.0, cy - 7.0,
+                  config->foreground, false);
+    draw_text_cap(cr, font_tiny, 10.0, descs[i], 64.0, cy + 10.0, CAL_HINT,
+                  false);
+  }
+
+  /* footer: separator + status / hint */
+  set_source_hex(cr, config->segment);
+  cairo_rectangle(cr, 18.0, POWERPOPUP_FOOTER_RULE_Y, width - 36.0, 1.0);
+  cairo_fill(cr);
+  const char *hint =
+      ui->status[0] != '\0'
+          ? ui->status
+          : "Click an action \xc2\xb7 Up/Down + Enter \xc2\xb7 Esc close";
+  draw_text_fit(cr, font_small, 11.0, hint, POWERPOPUP_PAD,
+                POWERPOPUP_FOOTER_Y, width - 2.0 * POWERPOPUP_PAD,
+                ui->status_error ? COL_SALMON : CAL_HINT);
+
+  pango_font_description_free(font_title);
+  pango_font_description_free(font_row);
   pango_font_description_free(font_small);
   pango_font_description_free(font_tiny);
   cairo_destroy(cr);

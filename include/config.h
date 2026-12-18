@@ -48,6 +48,8 @@ typedef struct bar_config {
   double brightness_scale;
   double tasks_scale;
   double wallpapers_scale;
+  double player_scale;
+  double power_scale;
 } bar_config_t;
 
 /* Built-in defaults (what the bar looked like before the Lua config). */

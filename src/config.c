@@ -49,6 +49,8 @@ void config_load_defaults(bar_config_t *config) {
       .brightness_scale = 1.0,
       .tasks_scale = 1.0,
       .wallpapers_scale = 1.0,
+      .player_scale = 1.0,
+      .power_scale = 1.0,
   };
   config_finalize(config);
 }
@@ -252,6 +254,10 @@ static void apply_config_table(lua_State *L, int table, bar_config_t *config) {
         apply_scale(L, value, key, &config->tasks_scale);
       } else if (strcmp(key, "wallpapers_scale") == 0) {
         apply_scale(L, value, key, &config->wallpapers_scale);
+      } else if (strcmp(key, "player_scale") == 0) {
+        apply_scale(L, value, key, &config->player_scale);
+      } else if (strcmp(key, "power_scale") == 0) {
+        apply_scale(L, value, key, &config->power_scale);
       } else {
         fprintf(stderr, "debar: config: unknown option '%s', ignored\n", key);
       }

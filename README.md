@@ -2,7 +2,8 @@
 
 A lightweight Wayland bar written in C with `wayland-client`, `wlr-layer-shell`,
 Cairo/Pango, and GDBus. The UI is a row of floating pills: workspaces, clock,
-dynamic system tray, Wi-Fi/Bluetooth, volume/brightness, CPU, and RAM.
+music player, dynamic system tray, Wi-Fi/Bluetooth/power, volume/brightness,
+CPU, and RAM.
 
 ### Preview
 <img width="1546" height="69" alt="image" src="https://github.com/user-attachments/assets/47d5f898-a550-405c-8a0a-9a5b9b2ae72b" />
@@ -20,16 +21,21 @@ dynamic system tray, Wi-Fi/Bluetooth, volume/brightness, CPU, and RAM.
 - Click a workspace slot to switch to it. Hyprland and Sway are supported
   through their respective IPC sockets.
 - Clock pill with a calendar popup (click the clock pill).
+- Music player pill right after the clock: a green music-note badge plus a live
+  cava visualizer, reading track metadata from MPRIS (`playerctl`). Click the
+  pill to open a popup with circular album cover art and a progress ring,
+  floating transport controls, a full-width horizontal cava strip, and seek
+  controls (see below).
 - **Dynamic system tray** (`StatusNotifierItem`): icons appear and disappear
   automatically as applications start and stop. Icons are drawn directly on the
   bar (without a pill), spaced 28 px apart and right-aligned; the volume pill
   and everything to its left shifts with the number of icons. Left click =
   `Activate`, middle click = `SecondaryActivate`, right click = tray action
   popup (see below).
-- **Wi-Fi and Bluetooth manager**: Wi-Fi and Bluetooth icons (Nerd Font glyphs)
-  sit just before the volume pill, tinted with their accent colors
-  (`COL_WIFI`/`COL_BT` in `src/render.c`). Click an icon to open a
-  Windows/macOS-style popup (see below).
+- **Wi-Fi, Bluetooth and power menu**: three Nerd Font icons sit just before
+  the volume pill: Wi-Fi (yellow), Bluetooth (blue), and a red power icon next
+  to Bluetooth. Click Wi-Fi or Bluetooth to open a Windows/macOS-style manager
+  popup, or click the power icon to open the power menu (see below).
 - Volume + brightness pill. Scrolling over this pill changes its value;
   scrolling anywhere else on the bar **does not** switch workspaces. Click the
   volume or brightness part to open its slider popup (see below).
@@ -84,10 +90,6 @@ If a preview cannot be decoded it is drawn as a dim placeholder; the entry can
 still be applied. `wallpapers_scale` (0.5-2.0) scales the whole popup: its
 size, the grid, and the text all grow or shrink together.
 
-All popups scale this way: the calendar, Wi-Fi, Bluetooth, CPU, RAM, volume,
-brightness, tray action, and wallpaper popups each have their own
-`<popup>_scale` option in `config.lua` (see the configuration table below).
-
 | Input | Action |
 | --- | --- |
 | Left click a thumbnail | Set it as the wallpaper (`awww img ... --transition-type any --transition-fps 60`) |
@@ -102,6 +104,63 @@ with `swww` as a fallback. The image is sent to the running daemon, so
 `wallpaper_scan` lists the usual image extensions (`png`, `jpg`, `webp`,
 `gif`, `bmp`, `svg`, and others). When a wallpaper is applied, a desktop
 notification is shown through `notify-send` (no marker is drawn on the grid).
+
+All popups scale this way: the calendar, Wi-Fi, Bluetooth, power menu, CPU,
+RAM, volume, brightness, tray action, wallpaper, and music player popups each
+have their own `<popup>_scale` option in `config.lua` (see the configuration
+table below).
+
+## Music player
+
+The pill immediately after the clock mirrors the CPU/RAM style: a green badge
+with a music-note glyph and a dark half showing 16 cava bars. Metadata comes
+from `playerctl` (any MPRIS-capable player such as Spotify, Chromium, VLC,
+mpv, or Rhythmbox); the visualizer is a single hidden `cava` process. When
+several MPRIS players are open, the bar follows the one that is currently
+playing (pausing/playing a player switches to it, otherwise the last selected
+player is kept) and sends controls to that player. Click the pill to open the
+player popup (`player_scale` scales it from 0.5 to 2.0).
+
+| Input | Action |
+| --- | --- |
+| Left click a control | Previous / play-pause / next |
+| Left click the progress bar | Seek to that position |
+| `Space` | Play / pause |
+| `P` / `N` | Previous / next track |
+| `Left` / `Right` | Seek back / forward 5 seconds |
+| `Esc` / `Q` / right click | Close the popup |
+| Mouse wheel | Ignored (does not scroll the calendar) |
+
+The popup shows a large circular album cover with a progress ring and playhead,
+floating previous/play-pause/next controls over the disc, centered track title,
+artist, album, player name and playback status, elapsed/total time, and a
+full-width horizontal cava strip (no panel behind it) with frequency labels.
+Cover art comes from `mpris:artUrl` (`data:` URLs such as embedded mpv art,
+`file://` paths, and `http(s)://` URLs) and falls back to a music-note
+placeholder when no cover is available or `gdk-pixbuf` is not installed. If no
+player is running it shows a short hint and the controls stay dimmed. `cava`
+and `playerctl` must be installed for the visualizer and metadata. Note that
+`mpv` does not expose MPRIS by itself: install the `mpv-mpris` plugin for local
+mpv playback to appear (see Requirements).
+
+## Power menu
+
+Click the red power icon (just right of the Bluetooth icon) to open the power
+menu popup. It lists four actions: **Sleep** (`systemctl suspend`),
+**Shutdown** (`systemctl poweroff`), **Restart** (`systemctl reboot`), and
+**Hibernate** (`systemctl hibernate`). Commands run asynchronously; the popup
+closes when the command is accepted, and if it fails the error is shown in the
+popup footer. Hibernate requires configured swap. `power_scale` (0.5-2.0)
+scales the whole popup. No Hyprland/Sway configuration is needed: the actions
+talk to systemd (`systemctl`) directly.
+
+| Input | Action |
+| --- | --- |
+| Left click a row | Run that action |
+| `Up` / `Down` | Move the selection |
+| `Enter` | Run the selected action |
+| `Esc` / `Q` / right click | Close the popup |
+| Mouse wheel | Ignored |
 
 ## Dependencies
 
@@ -123,8 +182,8 @@ sudo pacman -S --needed base-devel meson ninja pkgconf \
 `wayland-scanner` must be available in `PATH` (on Debian/Ubuntu it is provided
 by the `libwayland-bin` package).
 
-- A Nerd Font is required for the Wi-Fi/Bluetooth icons. The bar font
-  (`JetBrainsMono Nerd Font` by default) is tried first, then
+- A Nerd Font is required for the Wi-Fi, Bluetooth, power, and wallpaper icons.
+  The bar font (`JetBrainsMono Nerd Font` by default) is tried first, then
   `Symbols Nerd Font` as a fallback.
 - `xkbcommon` is required (typing the Wi-Fi password in the popup).
 - `gio-2.0` (GLib) is required for the system tray.
@@ -135,11 +194,19 @@ by the `libwayland-bin` package).
   (PulseAudio / PipeWire-pulse), plus `brightnessctl`.
 - Wi-Fi management needs `nmcli` (NetworkManager); Bluetooth management needs
   `bluetoothctl` (BlueZ).
+- The power menu runs `systemctl` (`suspend`, `poweroff`, `reboot`,
+  `hibernate`); hibernate needs swap configured. No compositor-specific setup
+  is required.
 - The system tray needs `org.kde.StatusNotifierWatcher` on the session bus
   (provided by Waybar, KDE, or another implementation).
 - For the wallpaper switcher, install `awww` (Arch: `pacman -S awww`; binary
   release or build from source elsewhere) and run `awww-daemon` once. `swww`
   (its predecessor) works as a fallback.
+- For the music player, install `playerctl` (Arch: `pacman -S playerctl`) and
+  `cava` (Arch: `pacman -S cava`) for metadata/controls and the visualizer.
+  For local `mpv` playback also install `mpv-mpris` (Arch: `pacman -S
+  mpv-mpris`); without sudo the plugin can be placed at
+  `~/.config/mpv/scripts/mpris.so`.
 
 ## Build
 
@@ -299,6 +366,8 @@ optional.
 | `brightness_scale` | scale of the brightness popup (0.5-2.0) | `1.0` |
 | `tasks_scale` | scale of the tray action popup (0.5-2.0) | `1.0` |
 | `wallpapers_scale` | scale of the wallpaper popup (0.5-2.0) | `1.0` |
+| `player_scale` | scale of the music player popup (0.5-2.0) | `1.0` |
+| `power_scale` | scale of the power menu popup (0.5-2.0) | `1.0` |
 
 Every popup has its own scale factor. It scales the entire popup: its window
 size, text, controls, grid, and click areas grow or shrink together. The

@@ -27,6 +27,8 @@ typedef enum popup_kind {
   POPUP_BRIGHTNESS,
   POPUP_TASKS,
   POPUP_WALLPAPER,
+  POPUP_PLAYER,
+  POPUP_POWER,
 } popup_kind_t;
 
 typedef struct wayland_state {
@@ -41,6 +43,7 @@ typedef struct wayland_state {
   bar_buffer_t *active_buffer;
   tray_t *tray;
   wallpaper_t *wallpaper;
+  player_t *player;
   const bar_config_t *config;
   struct wl_seat *seat;
   struct wl_pointer *pointer;
@@ -71,6 +74,12 @@ typedef struct wayland_state {
 
   /* wallpaper switcher popup (click the wallpaper pill) */
   wallpopup_ui_t wallui;
+
+  /* music player popup (click the player pill) */
+  playerpopup_ui_t playerui;
+
+  /* power menu popup (click the power icon) */
+  powerpopup_ui_t powerui;
 
   /* Wi-Fi / Bluetooth manager popups */
   netpopup_ui_t netui;

@@ -5,6 +5,7 @@
 #include "config.h"
 #include "modules.h"
 #include "netmgr.h"
+#include "player.h"
 #include "sysinfo.h"
 #include "tray.h"
 #include "wallpaper.h"
@@ -26,8 +27,10 @@ typedef struct bar_buffer {
 } bar_buffer_t;
 
 bar_buffer_t *render_buffer_create(struct wl_shm *shm, int width, int height);
+/* player may be NULL (draws the idle player pill). */
 void render_bar(bar_buffer_t *buffer, const bar_config_t *config,
-                const modules_data_t *data, tray_t *tray);
+                const modules_data_t *data, tray_t *tray,
+                const player_info_t *player);
 void render_buffer_destroy(bar_buffer_t *buffer);
 
 /* Hit-testing: which workspace ghost sits under (px, py)? Uses the same
@@ -113,6 +116,7 @@ typedef enum render_status_icon {
   RENDER_ICON_NONE = 0,
   RENDER_ICON_WIFI,
   RENDER_ICON_BLUETOOTH,
+  RENDER_ICON_POWER,
 } render_status_icon_t;
 
 /* Which status icon sits under (px, py)? center_x (optional) receives the
@@ -143,6 +147,68 @@ bool render_wallpaper_pill_hit(const bar_config_t *config,
                                const modules_data_t *data, tray_t *tray,
                                double bar_width, double px, double py,
                                double *center_x);
+
+/* ---- Music player pill and popup ------------------------------------------ */
+
+/* The player pill sits right after the clock pill (like the CPU / RAM pills:
+ * a green badge with a music-note glyph plus a dark cava area). center_x
+ * receives its horizontal center for placing the popup. */
+bool render_player_pill_hit(const bar_config_t *config,
+                            const modules_data_t *data, double bar_width,
+                            double px, double py, double *center_x);
+
+#define PLAYERPOPUP_WIDTH 380
+#define PLAYERPOPUP_HEIGHT 628
+
+typedef enum playerpopup_hit_kind {
+  PLAYERPOPUP_HIT_NONE = 0,
+  PLAYERPOPUP_HIT_PREV,
+  PLAYERPOPUP_HIT_PLAY,
+  PLAYERPOPUP_HIT_NEXT,
+  PLAYERPOPUP_HIT_PROGRESS, /* progress_out = 0..1 of the track */
+} playerpopup_hit_kind_t;
+
+typedef struct playerpopup_ui {
+  playerpopup_hit_kind_t hover_kind;
+} playerpopup_ui_t;
+
+/* What sits under (px, py) inside the player popup? progress_out is set for
+ * PLAYERPOPUP_HIT_PROGRESS. */
+playerpopup_hit_kind_t render_playerpopup_hit(double px, double py,
+                                             double *progress_out);
+
+void render_player_popup(bar_buffer_t *buffer, const bar_config_t *config,
+                         const player_info_t *player,
+                         const playerpopup_ui_t *ui);
+
+/* ---- Power menu popup ----------------------------------------------------- */
+
+#define POWERPOPUP_WIDTH 320
+#define POWERPOPUP_HEIGHT 360
+
+/* Actions in display order. */
+typedef enum power_action {
+  POWER_ACTION_SLEEP = 0,
+  POWER_ACTION_SHUTDOWN,
+  POWER_ACTION_RESTART,
+  POWER_ACTION_HIBERNATE,
+  POWER_ACTION_COUNT,
+} power_action_t;
+
+/* UI state shared between the event code and the renderer. */
+typedef struct powerpopup_ui {
+  int hover_row;   /* action index under the pointer, -1 when none */
+  int selected;    /* keyboard-selected action index, -1 when none */
+  int busy_action; /* action whose command is running, -1 when idle */
+  char status[96];
+  bool status_error;
+} powerpopup_ui_t;
+
+/* Which action row sits under (px, py)? Returns an action index or -1. */
+int render_powerpopup_hit(double px, double py);
+
+void render_power_popup(bar_buffer_t *buffer, const bar_config_t *config,
+                        const powerpopup_ui_t *ui);
 
 /* ---- Wallpaper switcher popup --------------------------------------------- */
 

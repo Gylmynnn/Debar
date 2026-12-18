@@ -78,6 +78,7 @@ executable(
     'src/jobs.c',
     'src/modules.c',
     'src/netmgr.c',
+    'src/player.c',
     'src/render.c',
     'src/sysinfo.c',
     'src/tray.c',

@@ -14,6 +14,7 @@
 #include "ipc.h"
 #include "jobs.h"
 #include "netmgr.h"
+#include "player.h"
 #include "sysinfo.h"
 
 static modules_data_t wayland_data; /* live data, updated every second */
@@ -49,10 +50,13 @@ static void dlog(const char *fmt, ...) {
  * dependency is needed for these few fixed keys. */
 #define EVDEV_KEY_ESC 1
 #define EVDEV_KEY_Q 16
+#define EVDEV_KEY_P 25
 #define EVDEV_KEY_BACKSPACE 14
 #define EVDEV_KEY_ENTER 28
 #define EVDEV_KEY_S 31
 #define EVDEV_KEY_K 37
+#define EVDEV_KEY_N 49
+#define EVDEV_KEY_SPACE 57
 #define EVDEV_KEY_M 50
 #define EVDEV_KEY_KPENTER 96
 #define EVDEV_KEY_UP 103
@@ -121,6 +125,10 @@ static bool popup_is_tasks(popup_kind_t kind) { return kind == POPUP_TASKS; }
 
 static bool popup_is_wall(popup_kind_t kind) { return kind == POPUP_WALLPAPER; }
 
+static bool popup_is_player(popup_kind_t kind) { return kind == POPUP_PLAYER; }
+
+static bool popup_is_power(popup_kind_t kind) { return kind == POPUP_POWER; }
+
 /* Per-popup scale factor from config.lua. The renderer draws in logical
  * pixels and the buffer is scaled, so pointer coordinates are divided by this
  * factor before hit-testing. */
@@ -156,6 +164,12 @@ static double popup_kind_scale(popup_kind_t kind, const bar_config_t *c) {
     break;
   case POPUP_WALLPAPER:
     s = c->wallpapers_scale;
+    break;
+  case POPUP_PLAYER:
+    s = c->player_scale;
+    break;
+  case POPUP_POWER:
+    s = c->power_scale;
     break;
   default:
     break;
@@ -281,6 +295,15 @@ static void popup_redraw(wayland_state_t *state) {
     wallpaper_entries_free(entries, n);
     break;
   }
+  case POPUP_PLAYER: {
+    player_info_t info;
+    player_info_get(state->player, &info);
+    render_player_popup(buffer, state->config, &info, &state->playerui);
+    break;
+  }
+  case POPUP_POWER:
+    render_power_popup(buffer, state->config, &state->powerui);
+    break;
   case POPUP_NONE:
     return;
   }
@@ -405,6 +428,11 @@ static void popup_close(wayland_state_t *state) {
   memset(&state->levelui, 0, sizeof(state->levelui));
   memset(&state->taskui, 0, sizeof(state->taskui));
   memset(&state->wallui, 0, sizeof(state->wallui));
+  memset(&state->playerui, 0, sizeof(state->playerui));
+  memset(&state->powerui, 0, sizeof(state->powerui));
+  state->powerui.hover_row = -1;
+  state->powerui.selected = -1;
+  state->powerui.busy_action = -1;
 
   bar_buffer_t *buffer = state->popup_buffers;
   while (buffer != NULL) {
@@ -481,6 +509,14 @@ static void popup_open(wayland_state_t *state, popup_kind_t kind,
     popup_w = WALLPOPUP_WIDTH;
     popup_h = WALLPOPUP_HEIGHT;
     break;
+  case POPUP_PLAYER:
+    popup_w = PLAYERPOPUP_WIDTH;
+    popup_h = PLAYERPOPUP_HEIGHT;
+    break;
+  case POPUP_POWER:
+    popup_w = POWERPOPUP_WIDTH;
+    popup_h = POWERPOPUP_HEIGHT;
+    break;
   case POPUP_WIFI:
   case POPUP_BLUETOOTH:
   case POPUP_NONE:
@@ -539,10 +575,15 @@ static void popup_open(wayland_state_t *state, popup_kind_t kind,
   memset(&state->levelui, 0, sizeof(state->levelui));
   memset(&state->taskui, 0, sizeof(state->taskui));
   memset(&state->wallui, 0, sizeof(state->wallui));
+  memset(&state->playerui, 0, sizeof(state->playerui));
+  memset(&state->powerui, 0, sizeof(state->powerui));
   state->taskui.selected = -1;
   state->taskui.confirm = -1;
   state->wallui.hover = -1;
   state->wallui.selected = -1;
+  state->powerui.hover_row = -1;
+  state->powerui.selected = -1;
+  state->powerui.busy_action = -1;
   g_level_pending = -1;
   g_popup_opened_ms = mono_ms();
   g_popup_pointer_seen = false;
@@ -561,6 +602,8 @@ static void popup_open(wayland_state_t *state, popup_kind_t kind,
   } else if (kind == POPUP_WALLPAPER) {
     /* list the folder and start loading previews in the background */
     wallpaper_scan(state->wallpaper, state->config->wallpapers_dir);
+  } else if (kind == POPUP_PLAYER) {
+    player_refresh(state->player);
   }
 
   zwlr_layer_surface_v1_set_size(state->popup_layer, popup_w, popup_h);
@@ -1141,6 +1184,213 @@ static void wall_handle_key(wayland_state_t *state, uint32_t key) {
   }
 }
 
+/* ---- Music player popup input ------------------------------------------- */
+
+/* Repaints the bar and an open player popup when the player module reported
+ * a change (cava frames, metadata, optimistic play/pause/seek). */
+static void player_sync_redraw(wayland_state_t *state) {
+  if (player_take_dirty(state->player)) {
+    wayland_redraw(state);
+    if (state->popup_surface != NULL && popup_is_player(state->popup_kind)) {
+      popup_redraw(state);
+    }
+  }
+}
+
+static void player_hover(wayland_state_t *state) {
+  playerpopup_ui_t *ui = &state->playerui;
+  const playerpopup_hit_kind_t hit =
+      render_playerpopup_hit(popup_px(state), popup_py(state), NULL);
+  if (hit != ui->hover_kind) {
+    ui->hover_kind = hit;
+    popup_redraw(state);
+  }
+}
+
+static void player_click(wayland_state_t *state) {
+  double frac = 0.0;
+  const playerpopup_hit_kind_t hit =
+      render_playerpopup_hit(popup_px(state), popup_py(state), &frac);
+  switch (hit) {
+  case PLAYERPOPUP_HIT_PREV:
+    player_previous(state->player);
+    break;
+  case PLAYERPOPUP_HIT_PLAY:
+    player_toggle_play(state->player);
+    player_sync_redraw(state);
+    break;
+  case PLAYERPOPUP_HIT_NEXT:
+    player_next(state->player);
+    break;
+  case PLAYERPOPUP_HIT_PROGRESS:
+    player_seek_fraction(state->player, frac);
+    player_sync_redraw(state);
+    break;
+  case PLAYERPOPUP_HIT_NONE:
+    break;
+  }
+}
+
+static void player_handle_key(wayland_state_t *state, uint32_t key) {
+  switch (key) {
+  case EVDEV_KEY_ESC:
+  case EVDEV_KEY_Q:
+    popup_close(state);
+    return;
+  case EVDEV_KEY_SPACE:
+    player_toggle_play(state->player);
+    player_sync_redraw(state);
+    return;
+  case EVDEV_KEY_P:
+    player_previous(state->player);
+    return;
+  case EVDEV_KEY_N:
+    player_next(state->player);
+    return;
+  case EVDEV_KEY_LEFT:
+    player_seek_relative(state->player, -5);
+    player_sync_redraw(state);
+    return;
+  case EVDEV_KEY_RIGHT:
+    player_seek_relative(state->player, 5);
+    player_sync_redraw(state);
+    return;
+  default:
+    return;
+  }
+}
+
+/* ---- Power menu popup input --------------------------------------------- */
+
+static const char *const g_power_names[POWER_ACTION_COUNT] = {
+    "Sleep", "Shutdown", "Restart", "Hibernate"};
+static const char *const g_power_verbs[POWER_ACTION_COUNT] = {
+    "suspend", "poweroff", "reboot", "hibernate"};
+
+static void power_redraw_if_open(wayland_state_t *state) {
+  if (state->popup_surface != NULL && popup_is_power(state->popup_kind)) {
+    popup_redraw(state);
+  }
+}
+
+static void power_action_done(void *user, bool ok, const char *output) {
+  wayland_state_t *state = user;
+  powerpopup_ui_t *ui = &state->powerui;
+  const int action = ui->busy_action;
+  ui->busy_action = -1;
+  const char *name =
+      action >= 0 && action < POWER_ACTION_COUNT ? g_power_names[action]
+                                                  : "Action";
+  if (ok) {
+    dlog("debar debug: power action '%s' accepted", name);
+    if (state->popup_surface != NULL && popup_is_power(state->popup_kind)) {
+      popup_close(state);
+    }
+    return;
+  }
+
+  char detail[64];
+  detail[0] = '\0';
+  if (output != NULL) {
+    const char *start = output;
+    while (*start == ' ' || *start == '\t' || *start == '\r' ||
+           *start == '\n') {
+      start++;
+    }
+    size_t n = 0;
+    while (start[n] != '\0' && start[n] != '\n' && start[n] != '\r' &&
+           n < sizeof(detail) - 1) {
+      detail[n] = start[n];
+      n++;
+    }
+    detail[n] = '\0';
+  }
+  if (detail[0] != '\0') {
+    snprintf(ui->status, sizeof(ui->status), "%s failed: %s", name, detail);
+  } else {
+    snprintf(ui->status, sizeof(ui->status), "%s failed", name);
+  }
+  ui->status_error = true;
+  dlog("debar debug: power action '%s' failed: %s", name, detail);
+  power_redraw_if_open(state);
+}
+
+static void power_run(wayland_state_t *state, int action) {
+  if (action < 0 || action >= POWER_ACTION_COUNT) {
+    return;
+  }
+  powerpopup_ui_t *ui = &state->powerui;
+  if (ui->busy_action >= 0) {
+    return;
+  }
+  char *const argv[] = {"systemctl", (char *)g_power_verbs[action], NULL};
+  snprintf(ui->status, sizeof(ui->status), "Requesting %s...",
+           g_power_names[action]);
+  ui->status_error = false;
+  ui->busy_action = action;
+  if (!jobs_start(argv, 30000, power_action_done, state)) {
+    ui->busy_action = -1;
+    snprintf(ui->status, sizeof(ui->status), "Cannot run systemctl");
+    ui->status_error = true;
+  }
+  power_redraw_if_open(state);
+}
+
+static void power_click(wayland_state_t *state) {
+  powerpopup_ui_t *ui = &state->powerui;
+  if (ui->busy_action >= 0) {
+    return;
+  }
+  const int row = render_powerpopup_hit(popup_px(state), popup_py(state));
+  if (row >= 0) {
+    ui->selected = row;
+    power_run(state, row);
+  }
+}
+
+static void power_hover(wayland_state_t *state) {
+  powerpopup_ui_t *ui = &state->powerui;
+  const int row = render_powerpopup_hit(popup_px(state), popup_py(state));
+  if (row != ui->hover_row) {
+    ui->hover_row = row;
+    popup_redraw(state);
+  }
+}
+
+static void power_handle_key(wayland_state_t *state, uint32_t key) {
+  powerpopup_ui_t *ui = &state->powerui;
+  switch (key) {
+  case EVDEV_KEY_ESC:
+  case EVDEV_KEY_Q:
+    popup_close(state);
+    return;
+  case EVDEV_KEY_UP:
+    if (ui->selected < 0) {
+      ui->selected = 0;
+    } else if (ui->selected > 0) {
+      ui->selected--;
+    }
+    popup_redraw(state);
+    return;
+  case EVDEV_KEY_DOWN:
+    if (ui->selected < 0) {
+      ui->selected = 0;
+    } else if (ui->selected < POWER_ACTION_COUNT - 1) {
+      ui->selected++;
+    }
+    popup_redraw(state);
+    return;
+  case EVDEV_KEY_ENTER:
+  case EVDEV_KEY_KPENTER:
+    if (ui->selected >= 0 && ui->selected < POWER_ACTION_COUNT) {
+      power_run(state, ui->selected);
+    }
+    return;
+  default:
+    return;
+  }
+}
+
 /* ---- Volume / brightness popup input ------------------------------------ */
 
 static int level_percent(const wayland_state_t *state) {
@@ -1332,6 +1582,14 @@ static void popup_handle_key(wayland_state_t *state, uint32_t key) {
     task_handle_key(state, key);
     return;
   }
+  if (popup_is_player(state->popup_kind)) {
+    player_handle_key(state, key);
+    return;
+  }
+  if (popup_is_power(state->popup_kind)) {
+    power_handle_key(state, key);
+    return;
+  }
   if (popup_is_sys(state->popup_kind)) {
     if (key == EVDEV_KEY_ESC || key == EVDEV_KEY_Q) {
       popup_close(state);
@@ -1390,6 +1648,12 @@ static void popup_handle_axis(wayland_state_t *state, double value) {
     net_scroll(state, value);
     return;
   }
+  if (popup_is_player(state->popup_kind)) {
+    return; /* the wheel does not change calendar months here */
+  }
+  if (popup_is_power(state->popup_kind)) {
+    return; /* nothing to scroll */
+  }
 
   static struct timespec last = {0, 0};
 
@@ -1429,6 +1693,18 @@ static void pointer_handle_button(wayland_state_t *state, uint32_t button) {
       } else if (button == EVDEV_BTN_RIGHT) {
         popup_close(state);
       }
+    } else if (popup_is_player(state->popup_kind)) {
+      if (button == EVDEV_BTN_LEFT) {
+        player_click(state);
+      } else if (button == EVDEV_BTN_RIGHT) {
+        popup_close(state);
+      }
+    } else if (popup_is_power(state->popup_kind)) {
+      if (button == EVDEV_BTN_LEFT) {
+        power_click(state);
+      } else if (button == EVDEV_BTN_RIGHT) {
+        popup_close(state);
+      }
     }
     return;
   }
@@ -1452,9 +1728,12 @@ static void pointer_handle_button(wayland_state_t *state, uint32_t button) {
                                    state->pointer_y, &icon_x)
           : RENDER_ICON_NONE;
   if (icon != RENDER_ICON_NONE) {
-    popup_toggle(state,
-                 icon == RENDER_ICON_WIFI ? POPUP_WIFI : POPUP_BLUETOOTH,
-                 icon_x);
+    const popup_kind_t kind = icon == RENDER_ICON_WIFI
+                                  ? POPUP_WIFI
+                                  : icon == RENDER_ICON_BLUETOOTH
+                                        ? POPUP_BLUETOOTH
+                                        : POPUP_POWER;
+    popup_toggle(state, kind, icon_x);
     return;
   }
 
@@ -1479,6 +1758,16 @@ static void pointer_handle_button(wayland_state_t *state, uint32_t button) {
                                 (double)state->width, state->pointer_x,
                                 state->pointer_y, &wall_x)) {
     popup_toggle(state, POPUP_WALLPAPER, wall_x);
+    return;
+  }
+
+  /* Left click on the music player pill toggles the player popup. */
+  double player_x = 0.0;
+  if (button == EVDEV_BTN_LEFT &&
+      render_player_pill_hit(state->config, &wayland_data,
+                             (double)state->width, state->pointer_x,
+                             state->pointer_y, &player_x)) {
+    popup_toggle(state, POPUP_PLAYER, player_x);
     return;
   }
 
@@ -1666,6 +1955,17 @@ static void pointer_leave(void *data, struct wl_pointer *pointer,
     state->wallui.hover = -1;
     popup_redraw(state);
   }
+  if (surface != NULL && surface == state->popup_surface &&
+      popup_is_player(state->popup_kind) &&
+      state->playerui.hover_kind != PLAYERPOPUP_HIT_NONE) {
+    state->playerui.hover_kind = PLAYERPOPUP_HIT_NONE;
+    popup_redraw(state);
+  }
+  if (surface != NULL && surface == state->popup_surface &&
+      popup_is_power(state->popup_kind) && state->powerui.hover_row >= 0) {
+    state->powerui.hover_row = -1;
+    popup_redraw(state);
+  }
 }
 
 static void pointer_motion(void *data, struct wl_pointer *pointer,
@@ -1690,6 +1990,16 @@ static void pointer_motion(void *data, struct wl_pointer *pointer,
       state->pointer_surface == state->popup_surface &&
       popup_is_wall(state->popup_kind)) {
     wall_hover(state);
+  }
+  if (state->popup_surface != NULL &&
+      state->pointer_surface == state->popup_surface &&
+      popup_is_player(state->popup_kind)) {
+    player_hover(state);
+  }
+  if (state->popup_surface != NULL &&
+      state->pointer_surface == state->popup_surface &&
+      popup_is_power(state->popup_kind)) {
+    power_hover(state);
   }
   /* A slider drag keeps receiving motion (implicit grab) even when the
    * pointer leaves the popup, so it must not depend on the pointer surface. */
@@ -2067,6 +2377,7 @@ bool wayland_init(wayland_state_t *state, const bar_config_t *config) {
   ipc_query_workspaces(&wayland_data);
   state->tray = tray_create();
   state->wallpaper = wallpaper_create();
+  state->player = player_create();
   return true;
 }
 
@@ -2089,7 +2400,9 @@ void wayland_redraw(wayland_state_t *state) {
   }
 
   (void)sync_net_icons();
-  render_bar(buffer, state->config, &wayland_data, state->tray);
+  player_info_t player_info;
+  player_info_get(state->player, &player_info);
+  render_bar(buffer, state->config, &wayland_data, state->tray, &player_info);
 
   buffer->busy = true;
   state->active_buffer = buffer;
@@ -2127,7 +2440,7 @@ int wayland_run(wayland_state_t *state) {
                           ? wallpaper_event_fd(state->wallpaper)
                           : -1;
 
-  struct pollfd fds[4 + JOBS_MAX]; /* display, ipc, tray, wallpaper + jobs */
+  struct pollfd fds[5 + JOBS_MAX]; /* display, ipc, tray, wallpaper, player + jobs */
   int nfds = 0;
   const int display_index = nfds++;
   fds[display_index].fd = display_fd;
@@ -2158,7 +2471,22 @@ int wayland_run(wayland_state_t *state) {
     fds[wall_index].revents = 0;
   }
 
+  int player_index = -1;
+  if (state->player != NULL) {
+    player_index = nfds++;
+    fds[player_index].fd = -1; /* cava's read end, refreshed each loop */
+    fds[player_index].events = POLLIN;
+    fds[player_index].revents = 0;
+  }
+
   while (state->running) {
+    /* Start/reap the player helpers before building the poll set: cava may
+     * have (re)started, and the metadata job joins through jobs_fill(). */
+    if (player_index >= 0) {
+      player_tick(state->player, mono_ms());
+      fds[player_index].fd = player_event_fd(state->player);
+      fds[player_index].revents = 0;
+    }
     wl_display_flush(state->display);
     fds[display_index].events = POLLIN;
     if (ipc_index >= 0) {
@@ -2170,6 +2498,9 @@ int wayland_run(wayland_state_t *state) {
     if (wall_index >= 0) {
       fds[wall_index].events = POLLIN;
     }
+    if (player_index >= 0) {
+      fds[player_index].events = POLLIN;
+    }
 
     /* Shorten the wait when a wheel action asked for an early refresh. */
     int timeout = 1000;
@@ -2179,6 +2510,10 @@ int wayland_run(wayland_state_t *state) {
       if (timeout > 1000) {
         timeout = 1000;
       }
+    }
+    const int player_timeout = player_timeout_ms(state->player);
+    if (player_timeout >= 0 && player_timeout < timeout) {
+      timeout = player_timeout;
     }
 
     /* Async Wi-Fi / Bluetooth commands: their pipes join the poll set, and a
@@ -2233,6 +2568,11 @@ int wayland_run(wayland_state_t *state) {
           popup_redraw(state);
         }
       }
+      if (player_index >= 0 &&
+          (fds[player_index].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
+        /* cava wrote a frame (or exited; player_tick restarts it) */
+        player_drain_events(state->player);
+      }
       if ((fds[display_index].revents & (POLLERR | POLLHUP)) != 0) {
         state->running = false;
         break;
@@ -2245,6 +2585,9 @@ int wayland_run(wayland_state_t *state) {
     }
 
     jobs_handle(&fds[nfds], job_count);
+    if (player_index >= 0) {
+      player_sync_redraw(state);
+    }
     if (netmgr_take_dirty()) {
       net_state_changed(state);
     }
@@ -2277,6 +2620,9 @@ int wayland_run(wayland_state_t *state) {
           !state->levelui.dragging) {
         popup_redraw(state); /* follows volume keys, other mixers, ... */
       }
+      if (state->popup_surface != NULL && popup_is_player(state->popup_kind)) {
+        popup_redraw(state); /* elapsed time / progress advance */
+      }
       if (!g_have_last_drawn ||
           memcmp(&g_last_drawn, &wayland_data, sizeof(wayland_data)) != 0) {
         wayland_redraw(state);
@@ -2304,6 +2650,8 @@ void wayland_finish(wayland_state_t *state) {
   state->tray = NULL;
   wallpaper_destroy(state->wallpaper);
   state->wallpaper = NULL;
+  player_destroy(state->player);
+  state->player = NULL;
   ipc_finish();
   popup_close(state);
   xkb_release(state);
